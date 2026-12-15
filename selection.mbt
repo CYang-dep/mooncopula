@@ -47,13 +47,13 @@ pub fn standard_candidates() -> Array[Candidate] {
     label: "frank-positive",
     family: Frank,
     rotation: R0,
-    options: default_fit_options(Frank),
+    options: { lower: 0.0, upper: 30.0, tolerance: 1.0e-6, iterations: 80, },
   })
   result.push({
     label: "frank-negative",
     family: Frank,
     rotation: R0,
-    options: { lower: -30.0, upper: -0.01, tolerance: 1.0e-6, iterations: 80, },
+    options: { lower: -30.0, upper: 0.0, tolerance: 1.0e-6, iterations: 80, },
   })
   result
 }

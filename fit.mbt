@@ -8,14 +8,14 @@ pub(all) struct FitOptions {
 }
 
 ///|
-/// Defaults cover the positive branch; Frank's negative branch is explicit.
+/// Defaults search both signs; Clayton excludes only its singular endpoint.
 pub fn default_fit_options(family : Family) -> FitOptions {
   match family {
     Independence =>
       { lower: 0.0, upper: 0.0, tolerance: 1.0e-6, iterations: 80, }
-    Clayton => { lower: 0.01, upper: 30.0, tolerance: 1.0e-6, iterations: 80, }
+    Clayton => { lower: -1.0, upper: 30.0, tolerance: 1.0e-6, iterations: 80, }
     Gumbel => { lower: 1.0, upper: 20.0, tolerance: 1.0e-6, iterations: 80, }
-    Frank => { lower: 0.01, upper: 30.0, tolerance: 1.0e-6, iterations: 80, }
+    Frank => { lower: -30.0, upper: 30.0, tolerance: 1.0e-6, iterations: 80, }
   }
 }
 
@@ -42,7 +42,11 @@ pub fn Copula::log_likelihood(
   let mut sum = 0.0
   let mut correction = 0.0
   for point in data {
-    let y = self.log_density(point.x, point.y) - correction
+    let logp = self.log_density(point.x, point.y)
+    if logp == -1.0 / 0.0 {
+      return logp
+    }
+    let y = logp - correction
     let next = sum + y
     correction = next - sum - y
     sum = next
@@ -58,6 +62,9 @@ fn fit_score(
   rotation : Rotation,
   data : Array[Pair],
 ) -> Double raise CopulaError {
+  if family is Clayton && theta == -1.0 {
+    return -1.0 / 0.0
+  }
   Copula::new(family, theta, rotation~).log_likelihood(data)
 }
 
@@ -85,21 +92,31 @@ pub fn fit(
   if options.lower > options.upper {
     raise InvalidInput("reversed fit bounds")
   }
-  match family {
-    Frank =>
-      if options.lower < 0.0 && options.upper > 0.0 {
-        raise InvalidInput("Frank fit bounds must stay on one side of zero")
-      }
-    _ => ()
-  }
   let mut best_theta = options.lower
   let mut best_score = fit_score(family, best_theta, rotation, data)
   let mut evaluations = 1
   let mut best_index = 0
   let width = options.upper - options.lower
+  // Include zero explicitly: the negative branch must not disappear into a
+  // wide positive interval. Endpoints retain their exact supplied values.
+  let grid = Array::makei(25, fn(i) {
+    if i == 0 {
+      options.lower
+    } else if i == 24 {
+      options.upper
+    } else if options.lower < 0.0 && options.upper > 0.0 {
+      if i <= 12 {
+        options.lower * (12 - i).to_double() / 12.0
+      } else {
+        options.upper * (i - 12).to_double() / 12.0
+      }
+    } else {
+      options.lower + width * i.to_double() / 24.0
+    }
+  })
   // Sampling all endpoints avoids dropping boundary optima during refinement.
   for i in 1..<=24 {
-    let theta = options.lower + width * i.to_double() / 24.0
+    let theta = grid[i]
     let score = fit_score(family, theta, rotation, data)
     evaluations = evaluations + 1
     if score > best_score {
@@ -108,10 +125,8 @@ pub fn fit(
       best_index = i
     }
   }
-  let mut lo = options.lower +
-    width * (best_index - 1).max(0).to_double() / 24.0
-  let mut hi = options.lower +
-    width * (best_index + 1).min(24).to_double() / 24.0
+  let mut lo = grid[(best_index - 1).max(0)]
+  let mut hi = grid[(best_index + 1).min(24)]
   let ratio = 0.6180339887498949
   let mut a = hi - ratio * (hi - lo)
   let mut b = lo + ratio * (hi - lo)
@@ -144,6 +159,11 @@ pub fn fit(
   if fb > best_score {
     best_theta = b
     best_score = fb
+  }
+  if best_score.is_inf() || best_score.is_nan() {
+    raise NumericalFailure(
+      "no finite likelihood in fit interval; check negative Clayton support",
+    )
   }
   let parameters = match family {
     Independence => 0.0

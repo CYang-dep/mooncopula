@@ -22,7 +22,7 @@ test "bounded likelihood fit recovers simulated Clayton dependence" {
 }
 
 ///|
-test "fit exposes boundaries iteration exhaustion and invalid branch" {
+test "fit exposes boundaries iteration exhaustion and reversed bounds" {
   let data = Copula::new(Clayton, 4.0).simulate(design_uniforms(61))
   let options = { lower: 0.1, upper: 1.0, tolerance: 1.0e-9, iterations: 1, }
   let limited = fit(Clayton, data, options~)
@@ -31,8 +31,8 @@ test "fit exposes boundaries iteration exhaustion and invalid branch" {
   let bad = try {
     ignore(
       fit(Frank, data, options={
-        lower: -2.0,
-        upper: 2.0,
+        lower: 2.0,
+        upper: -2.0,
         tolerance: 1.0e-6,
         iterations: 60,
       }),
@@ -42,4 +42,21 @@ test "fit exposes boundaries iteration exhaustion and invalid branch" {
     _ => true
   }
   assert_true(bad)
+}
+
+///|
+test "cross-zero search returns the exact upper endpoint for monotone scores" {
+  let options = {
+    lower: -0.2,
+    upper: 0.0009,
+    tolerance: 1.0e-9,
+    iterations: 60,
+  }
+  let data : Array[Pair] = [
+    { x: 0.1, y: 0.1, },
+    { x: 0.2, y: 0.2, },
+    { x: 0.9, y: 0.9, },
+  ]
+  let result = fit(Frank, data, options~)
+  assert_eq(result.model.theta, options.upper)
 }

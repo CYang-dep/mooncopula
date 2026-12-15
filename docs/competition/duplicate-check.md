@@ -47,3 +47,12 @@ MoonCakes 三个详情页成功200；statsmodels/copie文档成功200。初次�
 经 GitHub contents API 重新读取 MonteCarlo 的 `lib/multi_asset/copula.mbt`、测试与公开接口：核心为 Cholesky 相关 Gaussian/t 随机向量及 MultiAssetGBM 路径，不提供本项目的二维 Archimedean CDF/条件分布、秩拟合、模型比较和联合事件诊断闭环。比较用途、输入、模型、输出及接入方式后，仍属于同方向不同核心任务；未复制源码。原 raw 域名请求连接重置，已由 contents API 取得相同实际文件，不将访问失败当作零重合。
 
 共享注册表读取当前全部状态并复核匹配指纹，保留本项目已登记范围与相邻条目，未发现新的成熟直接替代。结论仅限此次有界检索、已读源码和注册表，不是绝对唯一或官方查重通过。原三问题域候选决策与历史记录不变；本次不重新选题、不改名包装。
+
+## 发布前语义复查（2026-12-15）
+
+以已有项目为对象，复查登记范围及 MoonCakes 的 copula、archimedean、clayton、gumbel、frankcopula、empirical copula、joint probability、kendall、pseudo_observations、rosenblatt、tail dependence、联合分布，并反查 GitHub 的 MoonBit 仓库 copula、Clayton、Gumbel、Rosenblatt。直接审阅下载的相邻模块源码及接口：
+
+- `xunyoyo/moonquant@0.1.0` 的 `ql/math/copulas` 提供 Clayton、Frank、Gumbel 等模型的 `new/call`，在二维 CDF 层**有实质重合**。若仅需对参数和坐标求 CDF，可考察该入口。所读入口未覆盖从原始配对观测到经验秩、有界拟合比较、旋转联合概率、条件反解、诊断与成对重采样的完整流程。
+- `jdjjttr/montecarlo@0.1.0` 的多资产模块侧重 Gaussian/t 相关向量生成，与本库从配对样本建模并对照事件频率的输入、算法、产物不同。
+
+结论仅限本次索引、登记信息和实读入口：存在同类数学原语，未发现完整替代上述三个工作流的证据。不据此声称唯一或已获赛事认定。

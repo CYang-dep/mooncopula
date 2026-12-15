@@ -3,6 +3,10 @@ test "all families rotations respect Frechet bounds monotonicity and nonnegative
   for
     (family, theta) in [
       (Independence, 0.0),
+      (Clayton, -1.0),
+      (Clayton, -0.9),
+      (Clayton, -0.5),
+      (Clayton, 0.0),
       (Clayton, 0.01),
       (Clayton, 30.0),
       (Gumbel, 1.0),
@@ -47,7 +51,7 @@ test "all invalid input classes propagate typed errors" {
   )
   assert_true(
     try {
-      ignore(Copula::new(Frank, 0.0))
+      ignore(Copula::new(Frank, 31.0))
       false
     } catch {
       CopulaError::InvalidInput(_) => true

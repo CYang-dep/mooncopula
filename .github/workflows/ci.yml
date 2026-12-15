@@ -12,9 +12,9 @@ jobs:
       matrix:
         target: [wasm-gc, wasm, js, native]
         toolchain:
-          - compiler: 1.0.0-rc1+3c0520448
-            encoded: 1.0.0-rc1%2B3c0520448
-            cli: 0.1.20261126
+          - compiler: 1.0.0-rc2+ca74ebe6d
+            encoded: 1.0.0-rc2%2Bca74ebe6d
+            cli: 0.1.20261207
           - compiler: 0.10.22+124d61d05
             encoded: 0.10.22%2B124d61d05
             cli: 0.1.20261119
@@ -67,4 +67,6 @@ jobs:
           python -m pip install -r scripts/oracle-requirements.txt
           python -m unittest discover -s scripts -p test_oracle_check.py
           python scripts/generate_oracle.py --check
+          python scripts/generate_tail_oracle.py --check
+          python scripts/generate_fit_oracle.py --check
           python scripts/audit_source.py

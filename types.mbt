@@ -106,8 +106,9 @@ pub fn checked_probability(x : Double) -> Double raise CopulaError {
 
 ///|
 /// Create an analytic model in its documented numerically bounded domain.
-/// Clayton: [0.01,30], Gumbel: [1,20], Frank: [-30,-0.01] or [0.01,30].
-/// Independence requires theta=0. Use it for the exact independence limit.
+/// Clayton: [-1,30], Gumbel: [1,20], Frank: [-30,30].
+/// Zero is the continuous independence limit for Clayton and Frank.
+/// Clayton -1 is countermonotonic and has no ordinary density.
 pub fn Copula::new(
   family : Family,
   theta : Double,
@@ -116,9 +117,9 @@ pub fn Copula::new(
   finite(theta, "theta")
   let valid = match family {
     Independence => theta == 0.0
-    Clayton => theta >= 0.01 && theta <= 30.0
+    Clayton => theta >= -1.0 && theta <= 30.0
     Gumbel => theta >= 1.0 && theta <= 20.0
-    Frank => theta.abs() >= 0.01 && theta.abs() <= 30.0
+    Frank => theta.abs() <= 30.0
   }
   if !valid {
     raise InvalidInput("theta outside supported family range")
