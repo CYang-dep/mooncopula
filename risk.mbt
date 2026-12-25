@@ -291,10 +291,14 @@ fn integrate_cell(
     }
   }
 
-  let area = (b - a) * (e - d)
-  let mass = area * high
+  // A high density can turn an unrepresentable area into a normal mass.
+  // Apply the longer side first, also for the error estimate.
+  let long_side = (b - a).max(e - d)
+  let short_side = (b - a).min(e - d)
+  let mass = high * long_side * short_side
   let allowed = tolerance.max(1.0e-8 * mass)
-  if (high - low).abs() * area <= allowed && (high > 0.0 || tolerance > 0.0) {
+  if (high - low).abs() * long_side * short_side <= allowed &&
+    (high > 0.0 || tolerance > 0.0) {
     if mass == 0.0 && tolerance == 0.0 {
       raise NumericalFailure("rectangle probability underflows binary64")
     }
@@ -348,7 +352,48 @@ pub fn Copula::conditional_exceedance(
   if u == 1.0 {
     raise InvalidInput("conditioning event has zero probability")
   }
-  checked_probability(self.risk(u, v).upper_both / (1.0 - u))
+  let joint = self.risk(u, v).upper_both
+  let t = self.theta
+  if joint < 1.0e-280 && v < 1.0 {
+    // Division by the conditioning mass may recover a normal result
+    // even if rounding the numerator alone loses every significant bit.
+    if self.rotation is R180 && self.family is Clayton && t > -1.0 && t < 0.0 {
+      let ratio = clayton_log_ratio(
+        t,
+        1.0 - u,
+        1.0 - v,
+        cu=u,
+        cv=v,
+        lu=@math.ln_1p(-u),
+        lv=@math.ln_1p(-v),
+      )
+      return checked_probability(@math.exp(ratio))
+    }
+    if (self.rotation is R90 || self.rotation is R270) &&
+      t > 0.0 &&
+      (self.family is Clayton || self.family is Gumbel) {
+      // Mixed mass = a*(1-exp(-increment)), a >= 2^-53. Here the
+      // increment is below 1e-263; its leading term is sufficient.
+      let (la, b) = if self.rotation is R90 {
+        (@math.ln_1p(-u), v)
+      } else {
+        (@math.ln_1p(-v), u)
+      }
+      let y = -@math.ln(b)
+      let log_increment = if self.family is Clayton {
+        let z = t * y
+        t * la +
+        (if z > 40.0 { z } else { @math.ln(@math.expm1(z)) }) -
+        @math.ln(t)
+      } else {
+        @math.ln(-la / t) + t * (@math.ln(y) - @math.ln(-la))
+      }
+      return checked_probability(
+        @math.exp(log_increment + (la - @math.ln_1p(-u))),
+      )
+    }
+  }
+  checked_probability(joint / (1.0 - u))
 }
 
 ///|

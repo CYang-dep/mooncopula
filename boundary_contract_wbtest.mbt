@@ -222,3 +222,248 @@ test "S13: reflected near-countermonotone diagonal keeps low tail mass" {
     )
   }
 }
+
+///|
+/// C(x,x)/x² tends to theta/(1-exp(-theta)); x² is still normal.
+test "S14: Frank keeps tiny joint mass in all orientations" {
+  for theta in [1.0e-8, -1.0e-8] {
+    for rotation in [R0, R90, R180, R270] {
+      let c = Copula::new(Frank, theta, rotation~)
+      let k = if rotation is R0 || rotation is R180 { theta } else { -theta }
+      for x in [1.5e-154, 1.8e-154, 1.0e-150] {
+        let expected = x * x * (1.0 + 0.5 * k)
+        for
+          p in [
+            c.cdf(x, x),
+            c.risk(x, x).lower_both,
+            c.rectangle(0.0, x, 0.0, x),
+          ] {
+          assert_true((p / expected - 1.0).abs() < 1.0e-13)
+        }
+      }
+    }
+  }
+}
+
+///|
+/// H(v|1/2)/v has no linear term in theta for Frank.
+test "S15: Frank conditional and mixed quadrants preserve tiny coordinates" {
+  let v = 2.5e-308
+  for theta in [-1.0e-8, 1.0e-8] {
+    let c = Copula::new(Frank, theta)
+    assert_true((c.conditional(0.5, v) / v - 1.0).abs() < 1.0e-13)
+    let r = c.risk(0.5, v)
+    assert_true((r.x_above_y_below / v - (0.5 - theta / 8.0)).abs() < 1.0e-13)
+    assert_true((c.conditional(0.5, 1.0e-315) - 1.0e-315).abs() <= 5.0e-324)
+  }
+}
+
+///|
+/// Reflected Clayton at v=0 has slope (1+theta)*u^theta.
+test "S16: reflected Clayton does not divide a rounded tiny product by theta" {
+  let v = 2.5e-308
+  for t in [-1.0e-12, 1.0e-12, 1.0e-9, -0.001] {
+    let c = Copula::new(Clayton, t, rotation=R270)
+    let p = @math.exp(-0.6931471805599453 * t)
+    assert_true((c.conditional(0.5, v) / v - (1.0 + t) * p).abs() < 1.0e-13)
+    assert_true((c.cdf(0.5, v) / v - 0.5 * p).abs() < 1.0e-13)
+    let r = c.risk(0.5, v)
+    assert_true((r.x_above_y_below / v - (1.0 - 0.5 * p)).abs() < 1.0e-13)
+    let upper = Copula::new(Clayton, t, rotation=R180)
+    assert_true(
+      (upper.cdf(1.5e-154, 1.5e-154) / 2.25e-308 - (1.0 + t)).abs() < 1.0e-13,
+    )
+  }
+}
+
+///|
+/// Direct derivative of Gumbel at 2304-bit precision, then rounded to binary64.
+test "S17: Gumbel conditional survival scales before rounding subnormals" {
+  let c = Copula::new(Gumbel, 10.0, rotation=R270)
+  let h = c.conditional(1.0e-30, 1.0e-30)
+  assert_true((h - 3.156146e-318).abs() <= 5.0e-324)
+  let other = Copula::new(Gumbel, 1.01, rotation=R270)
+  assert_true(
+    (other.conditional(1.0e-315, 1.0e-310) - 7.363416247e-314).abs() <= 1.0e-323,
+  )
+}
+
+///|
+test "S18: scale the Clayton conditional slope before rounding to subnormal" {
+  for rotation in [R180, R270] {
+    let c = Copula::new(Clayton, 30.0, rotation~)
+    let expected = 2.5e-308 * (31.0 / 1073741824.0)
+    assert_true((c.conditional(0.5, 2.5e-308) - expected).abs() <= 5.0e-324)
+  }
+}
+
+///|
+/// 2304-bit reference: the support itself can be smaller than min positive
+/// binary64, yet H and log density must not be treated as outside support.
+test "S19: support and reflected derivatives for the least positive input" {
+  let x = 5.0e-324
+  let root = Copula::new(Clayton, -0.5, rotation=R270)
+  assert_true(
+    (root.conditional(x, x) / 1.1113793747425387e-162 - 1.0).abs() < 1.0e-13,
+  )
+  let c = Copula::new(Clayton, -0.975, rotation=R270)
+  assert_true(
+    (c.conditional(x, x) / 2.0667342029975346e-10 - 1.0).abs() < 1.0e-12,
+  )
+  for
+    (rotation, expected) in [
+      (R90, 0.999999992368454),
+      (R270, 1.8714462746248513e-10),
+    ] {
+    let near = Copula::new(Clayton, -0.99999999999, rotation~)
+    assert_true((near.log_density(x, x) - 737.8260971729267).abs() < 1.0e-10)
+    assert_true((near.conditional(x, x) / expected - 1.0).abs() < 1.0e-11)
+  }
+}
+
+///|
+test "S20: grid RMS does not square away the only nonzero residual" {
+  let obs : Array[Pair] = [{ x: 0.25, y: 0.25, }, { x: 0.75, y: 0.75, }]
+  let grid : Array[Pair] = [{ x: 2.0e-200, y: 0.5, }, { x: 0.0, y: 1.0, }]
+  let g = independence().grid_diagnostic(obs, grid)
+  assert_eq(g.maximum_absolute, 1.0e-200)
+  assert_true(
+    (g.root_mean_square / 1.0e-200 - 0.7071067811865476).abs() < 1.0e-14,
+  )
+  let small = independence().grid_diagnostic(obs, [{ x: 3.6e-162, y: 0.5, }])
+  assert_eq(small.sample_scaled_mean_square, 5.0e-324)
+}
+
+///|
+/// With theta=1, the Clayton density on a tiny diagonal cell is
+/// 2uv/(u+v-uv)^3, within 1e-9 relative error of 1/(4*x) here.
+test "S21: tiny rectangle area underflows before multiplication by density" {
+  let c = Copula::new(Clayton, 1.0)
+  for x in [1.0e-151, 1.0e-180] {
+    let y = x * 1.0000000001
+    let width = y - x
+    let expected = width * (width / x) / 4.0
+    assert_true((c.rectangle(x, y, x, y) / expected - 1.0).abs() < 1.0e-9)
+  }
+}
+
+///|
+/// 540-digit evaluation of the rotated joint survival divided by P(U>u).
+/// Rounding that numerator first can lose the entire conditional event.
+test "S22: conditional exceedance normalizes before rounding tiny joint mass" {
+  let u = 1.0 - 2.220446049250313e-16
+  let v = 1.0 - 2.842170943040401e-14
+  let c = Copula::new(Clayton, 20.0, rotation=R90)
+  assert_true(
+    (c.conditional_exceedance(u, 0.5) / 4.45014347302282e-309 - 1.0).abs() <
+    1.0e-11,
+  )
+  let g = Copula::new(Gumbel, 20.0, rotation=R90)
+  assert_true(
+    (g.conditional_exceedance(u, v) / 1.5567777569931425e-302 - 1.0).abs() <
+    1.0e-11,
+  )
+  let transposed = Copula::new(Gumbel, 20.0, rotation=R270)
+  assert_true(
+    (transposed.conditional_exceedance(v, u) / 1.2162326226508926e-304 - 1.0).abs() <
+    1.0e-11,
+  )
+  let z = 1.0 - 8.881784197001252e-16
+  let negative = Copula::new(Clayton, -0.01999999, rotation=R180)
+  assert_true(
+    (negative.conditional_exceedance(z, z) / 1.0992976831764163e-308 - 1.0).abs() <
+    1.0e-10,
+  )
+}
+
+///|
+test "S23: a negative minimum is not an empty uniform sample policy" {
+  validate_uniforms([], 0)
+  let invalid = try {
+    validate_uniforms([], -1)
+    false
+  } catch {
+    InvalidInput(_) => true
+    _ => false
+  }
+  assert_true(invalid)
+  validate_uniforms([{ x: 0.1, y: 0.9, }], 1)
+}
+
+///|
+test "S24: perfect rank correlation stays in range, including residuals and ties" {
+  for n in [10, 4096] {
+    let data : Array[Pair] = Array::makei(n, fn(i) {
+      { x: i.to_double(), y: (n - i).to_double(), }
+    })
+    let rho = spearman(data)
+    assert_eq(rho, -1.0)
+    assert_eq(
+      independence().residual_diagnostic(pseudo_observations(data)).residual_spearman,
+      -1.0,
+    )
+    let tied : Array[Pair] = data.map(fn(p) {
+      let a = (p.x.to_int() / 3).to_double()
+      { x: a, y: -a, }
+    })
+    assert_eq(spearman(tied), -1.0)
+    assert_eq(spearman(tied.map(fn(p) { { x: p.x, y: p.x, } })), 1.0)
+  }
+}
+
+///|
+test "S25: subnormal Clayton roots and the two sides of a reflected support edge" {
+  let c = Copula::new(Clayton, -0.5, rotation=R90)
+  let x = 1.235218714e-315
+  assert_eq(c.conditional(x, x), 3.5145678451235484e-158)
+  let lo = 7.029135690247096e-158
+  let hi = 7.0291356902470976e-158
+  assert_true(
+    (c.conditional(lo, x) / 4.557246666517101e-174 - 1.0).abs() < 1.0e-12,
+  )
+  assert_eq(c.conditional(hi, x), 0.0)
+  assert_eq(c.log_density(hi, x), -1.0 / 0.0)
+}
+
+///|
+test "S26: reflected power difference below binary64 retains a finite log and conditionals" {
+  let x = 2.2250738585072014e-308
+  let y = 2.2250738742917964e-308
+  let a = Copula::new(Clayton, -0.99999999999, rotation=R90)
+  let b = Copula::new(Clayton, -0.99999999999, rotation=R270)
+  close(a.log_density(y, x), 718.914147030551, 1.0e-10)
+  close(b.log_density(x, y), 718.914147030551, 1.0e-10)
+  close(a.conditional(y, x), 0.9999999925575735, 1.0e-13)
+  assert_true(
+    (b.conditional(x, y) / 3.584616740578209e-10 - 1.0).abs() < 1.0e-11,
+  )
+  let m = Copula::new(Clayton, -0.75, rotation=R90)
+  assert_true(
+    (m.conditional(4.418524111789418e-243, 5.0e-324) / 7.511735270566356e-87 -
+    1.0).abs() <
+    1.0e-10,
+  )
+}
+
+///|
+test "S27: reflected support subtraction near but above the subnormal regime" {
+  let c = Copula::new(Clayton, -0.11, rotation=R90)
+  let gap = 1.22632989326447e-12
+  close(c.log_density(gap, 1.0e-117), -228.88964694941575, 1.0e-10)
+  assert_true(
+    (c.conditional(gap, 1.0e-117) / 6.584318133101653e-233 - 1.0).abs() <
+    1.0e-10,
+  )
+  let near = Copula::new(Clayton, -0.03125, rotation=R90)
+  assert_true(
+    (near.conditional(0.9802905049806429, 1.0e-30) / 8.658500977436246e-212 -
+    1.0).abs() <
+    1.0e-10,
+  )
+  let edge = Copula::new(Clayton, -0.99, rotation=R90)
+  close(
+    edge.conditional(1.3012621734273235e-11, 1.0e-11),
+    0.5327148117043021,
+    1.0e-12,
+  )
+}

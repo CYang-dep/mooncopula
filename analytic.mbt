@@ -4,7 +4,7 @@ fn Copula::is_product(self : Copula) -> Bool {
 }
 
 ///|
-/// Low part of a product of two numbers in [0, 1] (split at 27 bits).
+/// Low part of a product of two bounded factors (at most 2^256) (split at 27 bits).
 fn product_error(a : Double, b : Double, ab : Double) -> Double {
   let x = 134217729.0 * a
   let y = 134217729.0 * b
@@ -20,17 +20,32 @@ fn product_error(a : Double, b : Double, ab : Double) -> Double {
 /// Only called at cancellation, with 0 < p < 1. Keep the low part of each
 /// root (one Newton correction) and product, including the original distance
 /// cx when reflection rounded x up to one. A binary64 fraction terminates.
-fn support_power(x : Double, cx : Double, p : Double) -> (Double, Double) {
+fn support_power(
+  x : Double,
+  cx : Double,
+  p : Double,
+  scale~ : Double = 1.0,
+) -> (Double, Double) {
   let mut bits = p
   let mut base = x
   let mut tail = if x >= 0.5 { 1.0 - x - cx } else { 0.0 }
-  let mut hi = 1.0
+  let mut hi = scale
   let mut lo = 0.0
   while bits > 0.0 {
     let root = base.sqrt()
-    let square = root * root
-    tail = (base - square - product_error(root, root, square) + tail) /
-      (2.0 * root)
+    // Split the square only after scaling out of the subnormal range.
+    // Rounding a low product to one ulp of base corrupts the root itself.
+    let shift = if base < 1.0e-260 { 3.402823669209385e38 } else { 1.0 } // 2^128
+    let scaled_root = root * shift
+    let square = scaled_root * scaled_root
+    tail = (
+        base * shift * shift -
+        square -
+        product_error(scaled_root, scaled_root, square) +
+        tail * shift * shift
+      ) /
+      (2.0 * scaled_root) /
+      shift
     base = root
     bits = bits * 2.0
     if bits >= 1.0 {
@@ -47,6 +62,46 @@ fn support_power(x : Double, cx : Double, p : Double) -> (Double, Double) {
 }
 
 ///|
+const SUPPORT_SCALE : Double = 1.157920892373162e77 // 2^256
+
+///|
+/// For gap < 0.01, compute 2^256 * (x^p - (1 - (1-gap)^p)).
+/// Accumulate the binomial series for the second term in two parts:
+/// rounding (1-gap)^p near one loses bits before the subtraction.
+/// Each positive term is less than gap times its predecessor.
+fn scaled_support(x : Double, gap : Double, p : Double) -> Double {
+  let (hi, lo) = support_power(x, 1.0 - x, p, scale=SUPPORT_SCALE)
+  let g = gap * SUPPORT_SCALE
+  let mut term = p * g
+  let mut error = product_error(p, g, term)
+  let mut sum = term
+  let mut low = error
+  for i in 1..<18 {
+    if term * gap <= sum * 1.0e-34 {
+      break
+    }
+    // term[i+1] = term[i] * (i-p) * gap / (i+1)
+    let k = i.to_double()
+    let factor = k - p
+    let prod = term * factor
+    let tail = product_error(term, factor, prod) +
+      error * factor +
+      term * (k - factor - p)
+    let num = prod * gap
+    let remainder = product_error(prod, gap, num) + tail * gap
+    let den = k + 1.0
+    term = num / den
+    let rounded = term * den
+    error = (num - rounded - product_error(term, den, rounded) + remainder) /
+      den
+    let next = sum + term
+    low = low + (sum - next + term) + error
+    sum = next
+  }
+  hi - sum + (lo - low)
+}
+
+///|
 fn root_support(
   u : Double,
   v : Double,
@@ -54,6 +109,9 @@ fn root_support(
   cv : Double,
   p : Double,
 ) -> Double {
+  if cu.min(cv) < 0.01 && u.min(v) < 0.5 {
+    return scaled_support(u.min(v), cu.min(cv), p) / SUPPORT_SCALE
+  }
   let (x, dx) = support_power(u, cu, p)
   let (y, dy) = support_power(v, cv, p)
   let main = x.min(y) - (1.0 - x.max(y))
@@ -67,7 +125,7 @@ fn log_add(a : Double, b : Double) -> Double {
 }
 
 ///|
-/// log(C(u,v)/u). Factoring out u avoids lost small mixed probabilities.
+/// scale * log(C(u,v)/u). Factoring out u avoids lost small mixed probabilities.
 fn clayton_log_ratio(
   t : Double,
   u : Double,
@@ -76,9 +134,16 @@ fn clayton_log_ratio(
   cv~ : Double = 1.0 - v,
   lu~ : Double = @math.ln(u),
   lv~ : Double = @math.ln(v),
+  scale~ : Double = 1.0,
 ) -> Double {
   if t.abs() < 1.0e-12 {
-    return lv + t * lu * lv
+    return scale * (lv + t * lu * lv)
+  }
+  // At a reflected margin, forming theta*lv can lose the mass before
+  // division by theta. Expand only if both lv and lv*u^theta are small;
+  // the second condition excludes the negative-Clayton support boundary.
+  if lv > -1.0e-20 && t * lu + @math.ln(-lv) < -46.0 {
+    return lv * (scale * @math.exp(t * lu))
   }
   let z = if t > 0.0 {
     let b = -t * lv
@@ -94,7 +159,12 @@ fn clayton_log_ratio(
       @math.ln_1p(@math.exp(w))
     }
   } else {
-    let q = @math.expm1(-t * lv) / @math.exp(-t * lu)
+    let q = if lv > -1.0e-280 {
+      // The numerator can round to a single subnormal before division.
+      -@math.exp(@math.ln(-t) + @math.ln(-lv) + t * lu)
+    } else {
+      @math.expm1(-t * lv) / @math.exp(-t * lu)
+    }
     // Near the support boundary q may already have rounded to -1.
     if q < -0.5 {
       clayton_sum(t, u, v, lu, lv, cu, cv) + t * lu
@@ -102,7 +172,7 @@ fn clayton_log_ratio(
       @math.ln_1p(q)
     }
   }
-  -z / t
+  scale * (-z / t)
 }
 
 ///|
@@ -120,6 +190,18 @@ fn clayton_sum(
     let s = root_support(u, v, cu, cv, -t)
     return if s > 0.0 { @math.ln(s) } else { -1.0 / 0.0 }
   }
+  let small = u.min(v)
+  let gap = cu.min(cv)
+  if t < -0.5 && small < 1.0e-260 && gap < 1.0e-120 {
+    // Take the log before rescaling: the difference can be smaller
+    // than the least subnormal even with a finite conditional and density.
+    let s = scaled_support(small, gap, -t)
+    return if s > 0.0 {
+      @math.ln(s) - @math.ln(SUPPORT_SCALE)
+    } else {
+      -1.0 / 0.0
+    }
+  }
   let a = @math.expm1(-t * lu)
   let b = @math.expm1(-t * lv)
   if t < -0.5 || a + b < -0.5 {
@@ -135,8 +217,8 @@ fn clayton_sum(
       let small = @math.exp(-t * lu.min(lv))
       (small + a.max(b), small)
     }
-    // Six digits of cancellation: recompute, never threshold to zero.
-    let value = if t > -1.0 && support.abs() < 1.0e-6 * scale {
+    // Three digits of cancellation: recompute, never threshold to zero.
+    let value = if t > -1.0 && support.abs() < 1.0e-3 * scale {
       root_support(u, v, cu, cv, -t)
     } else {
       support
@@ -216,6 +298,20 @@ fn base_cdf(
     Frank => {
       if t.abs() < 1.0e-8 {
         return u * v * (1.0 + 0.5 * t * cu * cv)
+      }
+      // At the smaller margin s, C(s,b) = s*H(b|0)*(1+O(|t|*s)).
+      // Here |t|*s < 3e-19. Scale first: t²*u*v may round to zero
+      // even when the final probability is a normal number.
+      let s = u.min(v)
+      if s < 1.0e-20 {
+        let b = u.max(v)
+        let den = @math.expm1(-t)
+        let slope = if b < 1.0e-20 {
+          b * (-t / den)
+        } else {
+          @math.expm1(-t * b) / den
+        }
+        return s * slope
       }
       let q = @math.expm1(-t * u) * @math.expm1(-t * v) / @math.expm1(-t)
       if q > -0.5 {
@@ -336,6 +432,12 @@ fn base_upper(
       }
       if t == -1.0 {
         return (if a < b { a - v } else { b - u }).max(0.0)
+      }
+      // On a thin upper strip the limiting conditional survival is
+      // 1-other^(1+t). Keep well away from the opposite support corner:
+      // the strip is at most 1e-70 times the remaining coordinate.
+      if a.min(b) < 1.0e-120 && u.min(v) > 1.0e-50 {
+        return a.min(b) * -@math.expm1((1.0 + t) * lu.min(lv))
       }
       if t < 0.0 && a + b < 0.01 {
         return clayton_upper_corner(c, u, v, a, b)
@@ -591,6 +693,9 @@ pub fn Copula::conditional(
     return checked_probability(
       if k.abs() < 1.0e-8 {
         v + 0.5 * k * v * (1.0 - v) * (1.0 - 2.0 * u)
+      } else if v < 1.0e-20 {
+        // H(v|u) = v*density(u,0) to working precision here.
+        v * (-k / @math.expm1(-k) * @math.exp(-k * u))
       } else {
         @math.exp(-k * u) * @math.expm1(-k * v) / frank_den(k, u, v)
       },
@@ -614,7 +719,7 @@ pub fn Copula::conditional(
     // exact step through exp(log(H)), or subtract a tiny survival from 1.
     let root = a.sqrt()
     if reflected {
-      return (cv / (1.0 + b.sqrt()) / root).min(1.0)
+      return (cv / ((1.0 + b.sqrt()) * root)).min(1.0)
     }
     return (root_support(a, b, cu, cv, -t).max(0.0) / root).min(1.0)
   }
@@ -645,11 +750,16 @@ pub fn Copula::conditional(
   }
   let log_h = match self.family {
     // H=(C/u)^(theta+1). Evaluate the ratio before taking its complement.
-    Clayton => (t + 1.0) * clayton_log_ratio(t, a, b, cu~, cv~, lu~, lv~)
+    Clayton => clayton_log_ratio(t, a, b, cu~, cv~, lu~, lv~, scale=t + 1.0)
     Gumbel => {
       let x = -lu
       let y = -lv
       let w = t * (@math.ln(y) - @math.ln(x))
+      if reflected && w < -600.0 {
+        // 1-H = exp(w)*(x+t-1)/t + O(exp(2w)). Scale the leading
+        // term in log space before rounding to a possible subnormal.
+        return @math.exp(w + @math.ln((x + (t - 1.0)) / t))
+      }
       let l = if w > 40.0 {
         w + @math.ln_1p(@math.exp(-w))
       } else {

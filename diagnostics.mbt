@@ -21,15 +21,27 @@ pub fn Copula::grid_diagnostic(
   let mut squares = 0.0
   for point in grid {
     let residual = empirical.cdf(point.x, point.y) - self.cdf(point.x, point.y)
-    maximum = maximum.max(residual.abs())
-    squares = squares + residual * residual
+    // Keep the sum of squares relative to the largest residual seen so
+    // far: squaring a tiny but representable residual may give zero.
+    let a = residual.abs()
+    if a > maximum {
+      let ratio = maximum / a
+      squares = 1.0 + squares * ratio * ratio
+      maximum = a
+    } else if a > 0.0 {
+      let ratio = a / maximum
+      squares = squares + ratio * ratio
+    }
   }
   let mean_square = squares / grid.length().to_double()
   {
     points: grid.length(),
     maximum_absolute: maximum,
-    root_mean_square: mean_square.sqrt(),
-    sample_scaled_mean_square: data.length().to_double() * mean_square,
+    root_mean_square: maximum * mean_square.sqrt(),
+    sample_scaled_mean_square: data.length().to_double() *
+    mean_square *
+    maximum *
+    maximum,
   }
 }
 

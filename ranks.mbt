@@ -16,6 +16,16 @@ pub fn ranks(
   values : Array[Double],
   policy~ : TiePolicy = Midrank,
 ) -> Array[Double] raise CopulaError {
+  rank_values(values, policy, true)
+}
+
+///|
+/// Keep unscaled half-integer ranks for exact centered rank products.
+fn rank_values(
+  values : Array[Double],
+  policy : TiePolicy,
+  normalized : Bool,
+) -> Array[Double] raise CopulaError {
   if values.length() < 1 {
     raise InvalidInput("empty rank input")
   }
@@ -35,7 +45,11 @@ pub fn ranks(
     }
   })
   let result = Array::make(values.length(), 0.0)
-  let denominator = (values.length() + 1).to_double()
+  let denominator = if normalized {
+    (values.length() + 1).to_double()
+  } else {
+    1.0
+  }
   let mut start = 0
   while start < order.length() {
     let mut end = start + 1

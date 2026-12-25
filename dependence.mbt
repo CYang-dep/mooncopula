@@ -58,21 +58,18 @@ pub fn concordance(data : Array[Pair]) -> Concordance raise CopulaError {
 ///|
 /// Spearman rho is Pearson correlation of midranks, including tied data.
 pub fn spearman(data : Array[Pair]) -> Double raise CopulaError {
-  let ranked = pseudo_observations(data)
-  let mut sx = 0.0
-  let mut sy = 0.0
-  for point in ranked {
-    sx = sx + point.x
-    sy = sy + point.y
-  }
-  let mx = sx / ranked.length().to_double()
-  let my = sy / ranked.length().to_double()
+  validate_pairs(data, 2)
+  let x = rank_values(data.map(fn(p) { p.x }), Midrank, false)
+  let y = rank_values(data.map(fn(p) { p.y }), Midrank, false)
+  // Midranks preserve the sum 1 + ... + n. At n <= 4096, all three
+  // sums of quarter-integers are exactly representable in binary64.
+  let center = (data.length() + 1).to_double() / 2.0
   let mut xx = 0.0
   let mut yy = 0.0
   let mut xy = 0.0
-  for point in ranked {
-    let dx = point.x - mx
-    let dy = point.y - my
+  for i in 0..<data.length() {
+    let dx = x[i] - center
+    let dy = y[i] - center
     xx = xx + dx * dx
     yy = yy + dy * dy
     xy = xy + dx * dy
@@ -80,7 +77,11 @@ pub fn spearman(data : Array[Pair]) -> Double raise CopulaError {
   if xx == 0.0 || yy == 0.0 {
     raise InvalidInput("rho undefined for constant coordinate")
   }
-  xy / (xx * yy).sqrt()
+  if xx == yy {
+    xy / xx
+  } else {
+    xy / (xx * yy).sqrt()
+  }
 }
 
 ///|

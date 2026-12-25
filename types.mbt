@@ -72,6 +72,9 @@ fn validate_pairs(
   data : Array[Pair],
   minimum : Int32,
 ) -> Unit raise CopulaError {
+  if minimum < 0 {
+    raise InvalidInput("minimum sample size must not be negative")
+  }
   if data.length() < minimum {
     raise InvalidInput("insufficient paired observations")
   }
