@@ -10,6 +10,8 @@ fn clayton_log_ratio(
   t : Double,
   u : Double,
   v : Double,
+  cu~ : Double = 1.0 - u,
+  cv~ : Double = 1.0 - v,
   lu~ : Double = @math.ln(u),
   lv~ : Double = @math.ln(v),
 ) -> Double {
@@ -33,7 +35,7 @@ fn clayton_log_ratio(
     let q = @math.expm1(-t * lv) / @math.exp(-t * lu)
     // Near the support boundary q may already have rounded to -1.
     if q < -0.5 {
-      clayton_sum(t, u, v, lu, lv) + t * lu
+      clayton_sum(t, u, v, lu, lv, cu, cv) + t * lu
     } else {
       @math.ln_1p(q)
     }
@@ -49,13 +51,13 @@ fn clayton_sum(
   v : Double,
   lu : Double,
   lv : Double,
+  cu : Double,
+  cv : Double,
 ) -> Double {
   if t < -0.5 {
-    // Expand around theta=-1. A reflected coordinate can round to 1
-    // even though its logarithm still contains the original distance.
+    // Use the caller's original distances, not 1-(1-x), even when
+    // the reflected coordinate did not round all the way to one.
     let epsilon = 1.0 + t
-    let cu = if u == 1.0 { -@math.expm1(lu) } else { 1.0 - u }
-    let cv = if v == 1.0 { -@math.expm1(lv) } else { 1.0 - v }
     let support = (if u < v { u - cv } else { v - cu }) +
       u * @math.expm1(-epsilon * lu) +
       v * @math.expm1(-epsilon * lv)
@@ -89,25 +91,10 @@ fn gumbel_sum(t : Double, lu : Double, lv : Double) -> Double {
 ///|
 /// Stable Frank denominator; avoids subtracting nearly equal unit values.
 fn frank_den(t : Double, u : Double, v : Double) -> Double {
-  @math.exp(-t) - @math.exp(-t * u) - @math.exp(-t * v) * -@math.expm1(-t * u)
-}
-
-///|
-/// (1-z) log(1-z)+z, retaining its O(z^2) value near zero.
-fn entropy_remainder(z : Double) -> Double {
-  if z == 1.0 {
-    return 1.0
-  }
-  if z >= 0.01 {
-    return (1.0 - z) * @math.ln_1p(-z) + z
-  }
-  let mut power = z * z
-  let mut sum = 0.0
-  for n in 2..<=12 {
-    sum = sum + power / (n * (n - 1)).to_double()
-    power = power * z
-  }
-  sum
+  // Two same-sign terms: exp(-t*u)*(exp(-t*v)-1) + exp(-t)-exp(-t*v).
+  // This factorization also avoids products of numbers close to one for t>>0.
+  @math.exp(-t * u) * @math.expm1(-t * v) +
+  @math.exp(-t * v) * @math.expm1(-t * (1.0 - v))
 }
 
 ///|
@@ -137,18 +124,22 @@ fn base_cdf(
         return (if u < v { u - cv } else { v - cu }).max(0.0)
       }
       if t < -0.5 {
-        let epsilon = 1.0 + t
-        let support = (if u < v { u - cv } else { v - cu }) +
-          u * @math.expm1(-epsilon * lu) +
-          v * @math.expm1(-epsilon * lv)
-        if support <= 0.0 {
-          return 0.0
-        }
-        return @math.exp(-@math.ln(support) / t)
+        return @math.exp(-clayton_sum(t, u, v, lu, lv, cu, cv) / t)
       }
       let a = u.min(v)
       let la = lu.min(lv)
-      @math.exp(la + clayton_log_ratio(t, a, u.max(v), lu=la, lv=lu.max(lv)))
+      @math.exp(
+        la +
+        clayton_log_ratio(
+          t,
+          a,
+          u.max(v),
+          cu=cu.max(cv),
+          cv=cu.min(cv),
+          lu=la,
+          lv=lu.max(lv),
+        ),
+      )
     }
     Gumbel =>
       @math.exp(-@math.exp(log_add(t * @math.ln(-lu), t * @math.ln(-lv)) / t))
@@ -192,7 +183,7 @@ fn base_mixed(
       if c.theta == -1.0 {
         return u.min(cv)
       }
-      u * -@math.expm1(clayton_log_ratio(c.theta, u, v, lu~, lv~))
+      u * -@math.expm1(clayton_log_ratio(c.theta, u, v, cu~, cv~, lu~, lv~))
     }
     Gumbel => {
       let x = -lu
@@ -270,22 +261,32 @@ fn base_upper(
       if t == -1.0 {
         return (if a < b { a - v } else { b - u }).max(0.0)
       }
-      if t < -1.0 + 1.0e-10 {
+      if t < 0.0 && a + b < 0.01 {
+        return clayton_upper_corner(c, u, v, a, b)
+      }
+      if t < -0.9 {
         let gap = a.min(b)
         let other = if a < b { v } else { u }
-        let log_other = if a < b { lv } else { lu }
         if gap >= other {
           return gap - other + base_cdf(c, u, v, cu=a, cv=b)
         }
-        // First-order limit about the singular endpoint. Its leading entropy
-        // coefficient is evaluated without subtracting O(gap) terms.
-        let coefficient = other * entropy_remainder(gap / other) -
-          entropy_remainder(gap) -
-          gap * log_other
-        return (1.0 + t) * coefficient
-      }
-      if t < 0.0 && a + b < 0.01 {
-        return clayton_upper_corner(c, u, v, a, b)
+        // p=-theta, eps=1-p, z=other, w=1-gap, D=(1-w^p)/z^p.
+        // Upper = gap-z*D + z*(1-D)*expm1(eps/p*log(1-D)).
+        // Expand the first difference as well: all terms now vanish with eps.
+        let epsilon = 1.0 + t
+        let lw = if a < b { lu } else { lv }
+        let lz = if a < b { lv } else { lu }
+        let w = if a < b { u } else { v }
+        let d = -@math.expm1(-t * lw) / @math.exp(-t * lz)
+        let lead = -gap * @math.expm1(epsilon * lz) +
+          @math.exp(epsilon * lz) * w * @math.expm1(-epsilon * lw)
+        let log_rest = if d < 0.5 {
+          @math.ln_1p(-d)
+        } else {
+          clayton_sum(t, u, v, lu, lv, a, b) + t * lz
+        }
+        return lead +
+          other * @math.exp(log_rest) * @math.expm1(-epsilon / t * log_rest)
       }
       let cdf = base_cdf(c, u, v, cu=a, cv=b)
       if cdf == 0.0 {
@@ -321,8 +322,11 @@ fn base_upper(
       let x = -lu
       let y = -lv
       let r = x.min(y) / x.max(y)
-      let d = @math.ln_1p(@math.exp(c.theta * @math.ln(r))) / c.theta -
-        @math.ln_1p(r)
+      // Factor out (1+r) before taking logs. Near independence the
+      // two norm logs agree to many digits, but their difference matters.
+      let eps = c.theta - 1.0
+      let change = r * @math.expm1(eps * @math.ln(r)) / (1.0 + r)
+      let d = (@math.ln_1p(change) - eps * @math.ln_1p(r)) / c.theta
       let delta = (x + y) * -@math.expm1(d)
       a * b + base_cdf(c, u, v, cu=a, cv=b) * -@math.expm1(-delta)
     }
@@ -373,6 +377,8 @@ fn base_log_density(
   c : Copula,
   u : Double,
   v : Double,
+  cu~ : Double = 1.0 - u,
+  cv~ : Double = 1.0 - v,
   lu~ : Double = @math.ln(u),
   lv~ : Double = @math.ln(v),
 ) -> Double {
@@ -392,7 +398,7 @@ fn base_log_density(
   match c.family {
     Independence => 0.0
     Clayton => {
-      let ls = clayton_sum(t, u, v, lu, lv)
+      let ls = clayton_sum(t, u, v, lu, lv, cu, cv)
       if ls.is_inf() {
         return -1.0 / 0.0
       }
@@ -442,7 +448,17 @@ pub fn Copula::log_density(
     R180 | R270 => @math.ln_1p(-v)
     _ => @math.ln(v)
   }
-  let result = base_log_density(self, a, b, lu~, lv~)
+  let cu = if self.rotation is R90 || self.rotation is R180 {
+    u
+  } else {
+    1.0 - u
+  }
+  let cv = if self.rotation is R180 || self.rotation is R270 {
+    v
+  } else {
+    1.0 - v
+  }
+  let result = base_log_density(self, a, b, cu~, cv~, lu~, lv~)
   if result.is_nan() || result == 1.0 / 0.0 {
     raise NumericalFailure("non-finite log density")
   }
@@ -464,6 +480,15 @@ pub fn Copula::density(
 }
 
 ///|
+/// Conditional mass location for countermonotonic Clayton after rotation.
+fn clayton_atom(rotation : Rotation, u : Double) -> Double {
+  match rotation {
+    R0 | R180 => 1.0 - u
+    R90 | R270 => u
+  }
+}
+
+///|
 /// Conditional CDF, including the right-continuous step at a singular atom.
 pub fn Copula::conditional(
   self : Copula,
@@ -478,10 +503,7 @@ pub fn Copula::conditional(
   }
   if self.family is Clayton && t == -1.0 {
     // Reflecting 1-H at a jump would drop the mass at equality.
-    let atom = match self.rotation {
-      R0 | R180 => 1.0 - u
-      R90 | R270 => u
-    }
+    let atom = clayton_atom(self.rotation, u)
     return if v < atom { 0.0 } else { 1.0 }
   }
   if self.family is Frank {
@@ -505,9 +527,15 @@ pub fn Copula::conditional(
   let reflected = self.rotation is R180 || self.rotation is R270
   let b = if reflected { 1.0 - v } else { v }
   let lv = if reflected { @math.ln_1p(-v) } else { @math.ln(v) }
+  let cu = if self.rotation is R90 || self.rotation is R180 {
+    u
+  } else {
+    1.0 - u
+  }
+  let cv = if reflected { v } else { 1.0 - v }
   let log_h = match self.family {
     // H=(C/u)^(theta+1). Evaluate the ratio before taking its complement.
-    Clayton => (t + 1.0) * clayton_log_ratio(t, a, b, lu~, lv~)
+    Clayton => (t + 1.0) * clayton_log_ratio(t, a, b, cu~, cv~, lu~, lv~)
     Gumbel => {
       let x = -lu
       let y = -lv

@@ -13,6 +13,7 @@ pub extend Inversion with @debug.Debug::{to_repr}
 ///|
 /// Invert conditional CDF by monotone bisection (up to 80 iterations).
 /// Endpoint q is supported, conditioning u remains strictly interior.
+/// At a singular jump, open q maps to the atom with residual 1-q.
 pub fn Copula::inverse_conditional(
   self : Copula,
   u : Double,
@@ -29,26 +30,52 @@ pub fn Copula::inverse_conditional(
   if max_iterations < 1 || max_iterations > 80 {
     raise BudgetExceeded("inverse iterations must be in [1,80]")
   }
-  if q == 0.0 || q == 1.0 {
+  if q == 0.0 ||
+    q == 1.0 ||
+    self.theta == 0.0 ||
+    (self.family is Gumbel && self.theta == 1.0) {
     return { value: q, residual: 0.0, iterations: 0, }
+  }
+  if self.family is Clayton && self.theta == -1.0 {
+    // The generalized inverse is the jump location, not the first midpoint
+    // with a small residual. H(atom) = 1, so expose the full discrepancy.
+    return {
+      value: clayton_atom(self.rotation, u),
+      residual: 1.0 - q,
+      iterations: 0,
+    }
   }
   let mut lo = 0.0
   let mut hi = 1.0
   let mut value = 0.5
   let mut residual = 1.0
+  // Resolve small open probabilities relative to their tail. A flat
+  // zero/one outside the support is not a successful inverse.
+  let goal = tolerance.min(1.0e-8 * q.min(1.0 - q))
+  let mut found_open = false
   let mut used = 0
   for i in 0..<max_iterations {
-    value = (lo + hi) / 2.0
-    let actual = self.conditional(u, value)
-    residual = (actual - q).abs()
+    let mid = (lo + hi) / 2.0
+    if mid == lo || mid == hi {
+      break
+    }
+    let actual = self.conditional(u, mid)
+    let err = (actual - q).abs()
+    let in_support = actual > 0.0 && actual < 1.0
     used = i + 1
-    if residual <= tolerance {
+    if (in_support && !found_open) ||
+      (in_support == found_open && err < residual) {
+      value = mid
+      residual = err
+      found_open = in_support
+    }
+    if in_support && err <= goal {
       break
     }
     if actual < q {
-      lo = value
+      lo = mid
     } else {
-      hi = value
+      hi = mid
     }
   }
   { value, residual, iterations: used, }
@@ -79,7 +106,8 @@ pub fn Copula::simulate(
   let result : Array[Pair] = []
   for point in uniforms {
     let inverse = self.inverse_conditional(point.x, point.y)
-    if inverse.residual > 1.0e-8 {
+    let h = self.conditional(point.x, inverse.value)
+    if h == 0.0 || h == 1.0 || inverse.residual > 1.0e-8 {
       raise NumericalFailure(
         "conditional inversion did not achieve residual tolerance",
       )

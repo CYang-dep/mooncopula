@@ -162,13 +162,13 @@ pub fn Copula::rectangle(
   // Resolve thin-cell cancellation using positive density, with explicit work
   // and convergence limits. Never turn an unresolved positive cell into zero.
   if self.family is Clayton && self.theta < 0.0 {
-    let (a, b) = match self.rotation {
-      R0 => (hi_u, hi_v)
-      R90 => (1.0 - lo_u, hi_v)
-      R180 => (1.0 - lo_u, 1.0 - lo_v)
-      R270 => (hi_u, 1.0 - lo_v)
+    let (a, b, ca, cb) = match self.rotation {
+      R0 => (hi_u, hi_v, 1.0 - hi_u, 1.0 - hi_v)
+      R90 => (1.0 - lo_u, hi_v, lo_u, 1.0 - hi_v)
+      R180 => (1.0 - lo_u, 1.0 - lo_v, lo_u, lo_v)
+      R270 => (hi_u, 1.0 - lo_v, 1.0 - hi_u, lo_v)
     }
-    if base_cdf(self, a, b) == 0.0 {
+    if base_cdf(self, a, b, cu=ca, cv=cb) == 0.0 {
       return 0.0
     }
   }
@@ -202,8 +202,16 @@ fn cell_density(
     R270 => (x, 1.0 - y, a - b + dx - dy)
   }
   let epsilon = 1.0 + c.theta
-  let lu = @math.ln(u)
-  let lv = @math.ln(v)
+  let lu = if c.rotation is R90 || c.rotation is R180 {
+    @math.ln_1p(-x)
+  } else {
+    @math.ln(u)
+  }
+  let lv = if c.rotation is R180 || c.rotation is R270 {
+    @math.ln_1p(-y)
+  } else {
+    @math.ln(v)
+  }
   let support = linear +
     u * @math.expm1(-epsilon * lu) +
     v * @math.expm1(-epsilon * lv)

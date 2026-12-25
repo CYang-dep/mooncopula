@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "CYang-dep/mooncopula"
 
 import {
@@ -126,9 +126,7 @@ pub fn Copula::simulate(Self, Array[Pair]) -> Array[Pair] raise CopulaError
 pub fn Copula::tail_coefficients(Self) -> (Double, Double)
 pub fn Copula::to_repr(Self) -> @debug.Repr
 
-pub struct EmpiricalCopula {
-  // private fields
-}
+type EmpiricalCopula
 pub fn EmpiricalCopula::cdf(Self, Double, Double) -> Double raise CopulaError
 pub fn EmpiricalCopula::from_raw(Array[Pair], policy? : TiePolicy) -> Self raise CopulaError
 pub fn EmpiricalCopula::new(Array[Pair]) -> Self raise CopulaError
@@ -136,9 +134,7 @@ pub fn EmpiricalCopula::observations(Self) -> Array[Pair]
 pub fn EmpiricalCopula::rectangle(Self, Double, Double, Double, Double) -> Double raise CopulaError
 pub fn EmpiricalCopula::size(Self) -> Int32
 
-pub struct EmpiricalMargin {
-  // private fields
-}
+type EmpiricalMargin
 pub fn EmpiricalMargin::cdf(Self, Double) -> Double raise CopulaError
 pub fn EmpiricalMargin::linear_quantile(Self, Double) -> Double raise CopulaError
 pub fn EmpiricalMargin::new(Array[Double]) -> Self raise CopulaError

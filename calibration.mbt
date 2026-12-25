@@ -47,8 +47,16 @@ pub fn wilson_interval(
     successes,
     trials,
     observed: p,
-    lower: (center - half_width).max(0.0),
-    upper: (center + half_width).min(1.0),
+    lower: if successes == 0 {
+      0.0
+    } else {
+      (center - half_width).max(0.0)
+    },
+    upper: if successes == trials {
+      1.0
+    } else {
+      (center + half_width).min(1.0)
+    },
   }
 }
 

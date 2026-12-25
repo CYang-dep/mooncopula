@@ -12,9 +12,9 @@ jobs:
       matrix:
         target: [wasm-gc, wasm, js, native]
         toolchain:
-          - compiler: 1.0.0-rc2+ca74ebe6d
-            encoded: 1.0.0-rc2%2Bca74ebe6d
-            cli: 0.1.20261207
+          - compiler: 1.0.0-rc3+59b6157b9
+            encoded: 1.0.0-rc3%2B59b6157b9
+            cli: 0.1.20261218
           - compiler: 0.10.22+124d61d05
             encoded: 0.10.22%2B124d61d05
             cli: 0.1.20261119
@@ -46,7 +46,16 @@ jobs:
         run: |
           moon info
           moon fmt --check
-          git diff --exit-code
+          if [[ '${{ matrix.toolchain.compiler }}' == '0.10.22+124d61d05' ]]; then
+            # Only the legacy generator's first-line banner differs from RC3.
+            # Compare the complete expected output, without rewriting any files.
+            git diff --exit-code -- . ':(exclude)*.mbti'
+            git ls-files -z '*.mbti' | while IFS= read -r -d '' file; do
+              git show "HEAD:$file" | sed "1s|^// Generated file, DON'T EDIT IT$|// Generated using \`moon info\`, DON'T EDIT IT|" | cmp - "$file"
+            done
+          else
+            git diff --exit-code
+          fi
       - name: Strict check build and tests
         run: |
           moon check --deny-warn --target ${{ matrix.target }}

@@ -1,7 +1,7 @@
 ///|
 /// Owned sorted finite empirical margin. No parametric extrapolation.
-pub struct EmpiricalMargin {
-  priv sorted : Array[Double]
+struct EmpiricalMargin {
+  sorted : Array[Double]
 }
 
 ///|
@@ -55,10 +55,20 @@ pub fn EmpiricalMargin::quantile(
   p : Double,
 ) -> Double raise CopulaError {
   probability(p, "margin probability")
-  let index = ((p * self.sorted.length().to_double()).ceil().to_int() - 1).max(
-    0,
-  )
-  self.sorted[index]
+  // Compare the same rounded k/n as cdf. Multiplying p back by n may
+  // round just above an integer and skip the corresponding observation.
+  let n = self.size()
+  let mut lo = 1
+  let mut hi = n
+  while lo < hi {
+    let k = (lo + hi) / 2
+    if k.to_double() / n.to_double() < p {
+      lo = k + 1
+    } else {
+      hi = k
+    }
+  }
+  self.sorted[lo - 1]
 }
 
 ///|
@@ -72,6 +82,9 @@ pub fn EmpiricalMargin::linear_quantile(
   let lower = position.floor().to_int()
   let upper = (lower + 1).min(self.sorted.length() - 1)
   let fraction = position - lower.to_double()
+  if self.sorted[lower] == self.sorted[upper] {
+    return self.sorted[lower]
+  }
   // Weighted sum avoids overflow in subtraction of opposite signed extremes.
   let value = (1.0 - fraction) * self.sorted[lower] +
     fraction * self.sorted[upper]
@@ -109,5 +122,21 @@ pub fn Copula::scenarios(
   validate_pairs(raw, 2)
   let x_margin = EmpiricalMargin::new(raw.map(fn(p) { p.x }))
   let y_margin = EmpiricalMargin::new(raw.map(fn(p) { p.y }))
-  restore_margins(self.simulate(uniforms), x_margin, y_margin)
+  // Invert the discrete conditional law directly. A continuous inverse can
+  // have a tiny residual yet land on the wrong side of an empirical step.
+  validate_uniforms(uniforms, 1)
+  let n = y_margin.size()
+  uniforms.map(fn(p) raise CopulaError {
+    let mut lo = 1
+    let mut hi = n
+    while lo < hi {
+      let k = (lo + hi) / 2
+      if self.conditional(p.x, k.to_double() / n.to_double()) < p.y {
+        lo = k + 1
+      } else {
+        hi = k
+      }
+    }
+    { x: x_margin.quantile(p.x), y: y_margin.sorted[lo - 1], }
+  })
 }

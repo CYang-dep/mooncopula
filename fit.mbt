@@ -92,6 +92,13 @@ pub fn fit(
   if options.lower > options.upper {
     raise InvalidInput("reversed fit bounds")
   }
+  if options.lower != options.upper &&
+    (
+      data.all(fn(p) { p.x == data[0].x }) ||
+      data.all(fn(p) { p.y == data[0].y })
+    ) {
+    raise InvalidInput("dependence fitting requires variation in both margins")
+  }
   let mut best_theta = options.lower
   let mut best_score = fit_score(family, best_theta, rotation, data)
   let mut evaluations = 1

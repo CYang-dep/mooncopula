@@ -77,15 +77,11 @@ pub fn uniform_diagnostic(
   let sorted = values.copy()
   sorted.sort()
   let n = values.length().to_double()
-  let mut mean = 0.0
-  let mut m2 = 0.0
+  let (mean, sd) = centered_moments(sorted, 0)
   let mut ks = 0.0
   let mut cvm = 1.0 / (12.0 * n)
   for i in 0..<sorted.length() {
     let x = sorted[i]
-    let delta = x - mean
-    mean = mean + delta / (i + 1).to_double()
-    m2 = m2 + delta * (x - mean)
     ks = ks.max((i + 1).to_double() / n - x).max(x - i.to_double() / n)
     let residual = x - (2.0 * i.to_double() + 1.0) / (2.0 * n)
     cvm = cvm + residual * residual
@@ -93,7 +89,7 @@ pub fn uniform_diagnostic(
   {
     count: values.length(),
     mean,
-    variance: m2 / n,
+    variance: sd * sd,
     ks_distance: ks,
     cramer_von_mises: cvm,
   }
@@ -121,4 +117,50 @@ pub fn Copula::residual_diagnostic(
     second: uniform_diagnostic(transformed.map(fn(p) { p.y })),
     residual_spearman: spearman(transformed),
   }
+}
+
+///|
+/// A shift preserves adjacent floats; scaling before squaring keeps tiny
+/// spreads nonzero. For mixed signs, shifting by the minimum could overflow.
+/// Callers supply sorted, validated samples with n >= 2 and ddof=0 or 1.
+fn centered_moments(
+  sorted : Array[Double],
+  ddof : Int32,
+) -> (Double, Double) raise CopulaError {
+  let n = sorted.length()
+  let a = sorted[0]
+  let b = sorted[n - 1]
+  if a == b {
+    return (a, 0.0)
+  }
+  let origin = if a >= 0.0 { a } else if b <= 0.0 { b } else { 0.0 }
+  let scale = (a - origin).abs().max((b - origin).abs())
+  let mut sum = 0.0
+  let mut compensation = 0.0
+  for x in sorted {
+    let term = (x - origin) / scale
+    let next = sum + term
+    let err = if sum.abs() >= term.abs() {
+      sum - next + term
+    } else {
+      term - next + sum
+    }
+    compensation = compensation + err
+    sum = next
+  }
+  let center = (sum + compensation) / n.to_double()
+  let mut squares = 0.0
+  let mut correction = 0.0
+  for x in sorted {
+    let delta = (x - origin) / scale - center
+    let add = delta * delta - correction
+    let next = squares + add
+    correction = next - squares - add
+    squares = next
+  }
+  let sd = scale * (squares / (n - ddof).to_double()).sqrt()
+  if sd.is_inf() {
+    raise NumericalFailure("standard deviation overflow")
+  }
+  (origin + scale * center, sd)
 }

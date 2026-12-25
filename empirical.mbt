@@ -1,7 +1,7 @@
 ///|
 /// Owned empirical distribution on the unit square. Construction copies input.
-pub struct EmpiricalCopula {
-  priv points : Array[Pair]
+struct EmpiricalCopula {
+  points : Array[Pair]
 }
 
 ///|
@@ -89,10 +89,12 @@ pub fn checkerboard_cdf(
   let n = data.length().to_double()
   let mut total = 0.0
   for point in data {
-    let rx = point.x * (n + 1.0)
-    let ry = point.y * (n + 1.0)
-    let fx = (n * u - rx + 1.0).max(0.0).min(1.0)
-    let fy = (n * v - ry + 1.0).max(0.0).min(1.0)
+    // Recover the integer rank before subtracting the cell origin.
+    // (n*u - 1) + 1 would erase a representable first-cell offset.
+    let x0 = (point.x * (n + 1.0)).round() - 1.0
+    let y0 = (point.y * (n + 1.0)).round() - 1.0
+    let fx = (n * u - x0).max(0.0).min(1.0)
+    let fy = (n * v - y0).max(0.0).min(1.0)
     total = total + fx * fy
   }
   checked_probability(total / n)

@@ -20,20 +20,12 @@ pub fn sample_summary(
     raise InvalidInput("coverage must be strictly between zero and one")
   }
   let margin = EmpiricalMargin::new(values)
-  let mut mean = 0.0
-  let mut m2 = 0.0
-  for i in 0..<values.length() {
-    let delta = values[i] - mean
-    mean = mean + delta / (i + 1).to_double()
-    m2 = m2 + delta * (values[i] - mean)
-  }
-  finite(mean, "replicate mean")
-  finite(m2, "replicate sum of squares")
+  let (mean, sd) = centered_moments(margin.sorted, 1)
   let alpha = (1.0 - coverage) / 2.0
   {
     count: values.length(),
     mean,
-    standard_deviation: (m2 / (values.length() - 1).to_double()).max(0.0).sqrt(),
+    standard_deviation: sd,
     lower: margin.linear_quantile(alpha),
     median: margin.linear_quantile(0.5),
     upper: margin.linear_quantile(1.0 - alpha),
@@ -120,10 +112,14 @@ pub fn bootstrap_raw(
   let parameters : Array[Double] = []
   let probabilities : Array[Double] = []
   let mut boundary_fits = 0
-  for plan in plans {
+  for index, plan in plans {
     let sampled = resample_pairs(raw, plan)
     let uniforms = pseudo_observations(sampled)
-    let fitted = fit(family, uniforms, rotation~, options~)
+    let fitted = fit(family, uniforms, rotation~, options~) catch {
+      InvalidInput(reason) =>
+        raise InvalidInput("bootstrap plan \{index}: " + reason)
+      error => raise error
+    }
     if !fitted.converged {
       raise NumericalFailure("bootstrap fit exhausted its iteration budget")
     }

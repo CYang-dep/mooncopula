@@ -19,10 +19,22 @@ fn main raise {
   let dependent = model.simulate(uniforms)
   let scenarios = model.scenarios(raw, uniforms)
   let residual = model.rosenblatt(dependent)
-  assert_true((residual[0].y - uniforms[0].y).abs() < 1.0e-8)
+  let expected : Array[@mooncopula.Pair] = [
+    { x: 100.0, y: 130.0, },
+    { x: 240.0, y: 410.0, },
+    { x: 400.0, y: 360.0, },
+    { x: 500.0, y: 410.0, },
+  ]
+  assert_eq(scenarios.length(), expected.length())
   println("reliability: dependent lifetime scenarios")
   for i in 0..<scenarios.length() {
-    println("scenario[\{i}]=\{scenarios[i].x},\{scenarios[i].y}")
+    let error = (residual[i].y - uniforms[i].y).abs()
+    assert_true(error <= 1.0e-8)
+    assert_eq(scenarios[i].x, expected[i].x)
+    assert_eq(scenarios[i].y, expected[i].y)
+    println(
+      "scenario[\{i}]=\{scenarios[i].x},\{scenarios[i].y}; residual=\{error}",
+    )
   }
   let conditional = model.inverse_conditional(0.25, 0.9)
   println(
