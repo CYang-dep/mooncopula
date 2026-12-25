@@ -20,7 +20,18 @@ pub fn Copula::risk(
 ) -> JointRisk raise CopulaError {
   probability(u, "u")
   probability(v, "v")
-  if self.family is Frank || self.family is Independence {
+  if self.is_product() {
+    let a = 1.0 - u
+    let b = 1.0 - v
+    return {
+      lower_both: u * v,
+      upper_both: a * b,
+      upper_either: a + u * b,
+      x_above_y_below: a * v,
+      x_below_y_above: u * b,
+    }
+  }
+  if self.family is Frank {
     let t = match self.rotation {
       R90 | R270 => -self.theta
       _ => self.theta
@@ -90,9 +101,14 @@ pub fn Copula::rectangle(
   if lo_u == hi_u || lo_v == hi_v {
     return 0.0
   }
-  if self.family is Independence ||
-    ((self.family is Clayton || self.family is Frank) && self.theta == 0.0) ||
-    (self.family is Gumbel && self.theta == 1.0) {
+  // Uniform margins determine full strips exactly, even for singular laws.
+  if lo_v == 0.0 && hi_v == 1.0 {
+    return hi_u - lo_u
+  }
+  if lo_u == 0.0 && hi_u == 1.0 {
+    return hi_v - lo_v
+  }
+  if self.is_product() {
     return (hi_u - lo_u) * (hi_v - lo_v)
   }
   if self.family is Clayton && self.theta == -1.0 {

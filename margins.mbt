@@ -85,13 +85,26 @@ pub fn EmpiricalMargin::linear_quantile(
   if self.sorted[lower] == self.sorted[upper] {
     return self.sorted[lower]
   }
-  // Weighted sum avoids overflow in subtraction of opposite signed extremes.
-  let value = (1.0 - fraction) * self.sorted[lower] +
-    fraction * self.sorted[upper]
+  let a = self.sorted[lower]
+  let b = self.sorted[upper]
+  // For like signs interpolate from the smaller magnitude. Each operation
+  // is monotone in fraction, unlike a sum of two separately rounded weights.
+  // With opposite signs the terms move together, and b-a could overflow.
+  let value = if a >= 0.0 {
+    a + (b - a) * fraction
+  } else if b <= 0.0 {
+    b - (b - a) * (1.0 - fraction)
+  } else {
+    (1.0 - fraction) * a + fraction * b
+  }
   if value.is_nan() || value.is_inf() {
     raise NumericalFailure("quantile overflow")
   }
-  value
+  if fraction == 0.0 {
+    a
+  } else {
+    value.max(a).min(b)
+  }
 }
 
 ///|

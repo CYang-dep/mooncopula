@@ -1,4 +1,66 @@
 ///|
+fn Copula::is_product(self : Copula) -> Bool {
+  self.theta == 0.0 || (self.family is Gumbel && self.theta == 1.0)
+}
+
+///|
+/// Low part of a product of two numbers in [0, 1] (split at 27 bits).
+fn product_error(a : Double, b : Double, ab : Double) -> Double {
+  let x = 134217729.0 * a
+  let y = 134217729.0 * b
+  let ah = x - (x - a)
+  let bh = y - (y - b)
+  let al = a - ah
+  let bl = b - bh
+  ah * bh - ab + al * bh + ah * bl + al * bl
+}
+
+///|
+/// Accumulate the binary fractional powers of x by successive square roots.
+/// Only called at cancellation, with 0 < p < 1. Keep the low part of each
+/// root (one Newton correction) and product, including the original distance
+/// cx when reflection rounded x up to one. A binary64 fraction terminates.
+fn support_power(x : Double, cx : Double, p : Double) -> (Double, Double) {
+  let mut bits = p
+  let mut base = x
+  let mut tail = if x >= 0.5 { 1.0 - x - cx } else { 0.0 }
+  let mut hi = 1.0
+  let mut lo = 0.0
+  while bits > 0.0 {
+    let root = base.sqrt()
+    let square = root * root
+    tail = (base - square - product_error(root, root, square) + tail) /
+      (2.0 * root)
+    base = root
+    bits = bits * 2.0
+    if bits >= 1.0 {
+      bits = bits - 1.0
+      let prod = hi * root
+      let err = product_error(hi, root, prod) +
+        (hi * tail + lo * root) +
+        lo * tail
+      hi = prod + err
+      lo = prod - hi + err
+    }
+  }
+  (hi, lo)
+}
+
+///|
+fn root_support(
+  u : Double,
+  v : Double,
+  cu : Double,
+  cv : Double,
+  p : Double,
+) -> Double {
+  let (x, dx) = support_power(u, cu, p)
+  let (y, dy) = support_power(v, cv, p)
+  let main = x.min(y) - (1.0 - x.max(y))
+  main + (dx + dy)
+}
+
+///|
 fn log_add(a : Double, b : Double) -> Double {
   let m = a.max(b)
   m + @math.ln(@math.exp(a - m) + @math.exp(b - m))
@@ -54,27 +116,35 @@ fn clayton_sum(
   cu : Double,
   cv : Double,
 ) -> Double {
-  if t < -0.5 {
-    // Use the caller's original distances, not 1-(1-x), even when
-    // the reflected coordinate did not round all the way to one.
-    let epsilon = 1.0 + t
-    let support = (if u < v { u - cv } else { v - cu }) +
-      u * @math.expm1(-epsilon * lu) +
-      v * @math.expm1(-epsilon * lv)
-    return if support <= 0.0 { -1.0 / 0.0 } else { @math.ln(support) }
+  if t == -0.5 {
+    let s = root_support(u, v, cu, cv, -t)
+    return if s > 0.0 { @math.ln(s) } else { -1.0 / 0.0 }
   }
   let a = @math.expm1(-t * lu)
   let b = @math.expm1(-t * lv)
-  if a + b < -0.5 {
-    // Subtract 1 from the larger power, not from the small positive term.
-    let support = if lu < lv {
-      @math.exp(-t * lu) + b
+  if t < -0.5 || a + b < -0.5 {
+    let (support, scale) = if t < -0.5 {
+      // Preserve the original distance in a reflected coordinate.
+      let epsilon = 1.0 + t
+      let gap = if u < v { u - cv } else { v - cu }
+      let growth = u * @math.expm1(-epsilon * lu) +
+        v * @math.expm1(-epsilon * lv)
+      (gap + growth, (-gap).max(0.0))
     } else {
-      @math.exp(-t * lv) + a
+      // Subtract 1 from the larger power, not the small positive term.
+      let small = @math.exp(-t * lu.min(lv))
+      (small + a.max(b), small)
     }
-    return if support <= 0.0 { -1.0 / 0.0 } else { @math.ln(support) }
+    // Six digits of cancellation: recompute, never threshold to zero.
+    let value = if t > -1.0 && support.abs() < 1.0e-6 * scale {
+      root_support(u, v, cu, cv, -t)
+    } else {
+      support
+    }
+    return if value <= 0.0 { -1.0 / 0.0 } else { @math.ln(value) }
   }
-  if a.is_inf() || b.is_inf() {
+  // Two finite terms can overflow on addition, even when neither did alone.
+  if (a + b).is_inf() {
     let x = -t * lu
     let y = -t * lv
     let m = x.max(y)
@@ -194,7 +264,13 @@ fn base_mixed(
       } else {
         @math.ln_1p(@math.exp(w))
       }
-      u * -@math.expm1(-x * @math.expm1(l / c.theta))
+      // expm1(l/t) itself can overflow for a reflected subnormal u.
+      let increment = if l > c.theta {
+        @math.exp(gumbel_sum(c.theta, lu, lv) / c.theta) - x
+      } else {
+        x * @math.expm1(l / c.theta)
+      }
+      u * -@math.expm1(-increment)
     }
     Frank =>
       base_cdf({ family: Frank, theta: -c.theta, rotation: R0, }, u, 1.0 - v)
@@ -351,7 +427,7 @@ pub fn Copula::cdf(
   if v == 1.0 {
     return u
   }
-  if self.family is Independence {
+  if self.is_product() {
     return u * v
   }
   if self.family is Frank {
@@ -406,13 +482,13 @@ fn base_log_density(
     }
     Gumbel => {
       let ls = gumbel_sum(t, lu, lv)
-      let z = @math.exp(ls / t)
-      -z -
+      let log_z = ls / t
+      -@math.exp(log_z) -
       lu -
       lv +
       (t - 1.0) * (@math.ln(-lu) + @math.ln(-lv)) +
       (2.0 / t - 2.0) * ls +
-      @math.ln_1p((t - 1.0) / z)
+      log_add(0.0, @math.ln(t - 1.0) - log_z)
     }
     Frank =>
       @math.ln((-t * @math.expm1(-t)).abs()) -
@@ -533,6 +609,40 @@ pub fn Copula::conditional(
     1.0 - u
   }
   let cv = if reflected { v } else { 1.0 - v }
+  if self.family is Clayton && t == -0.5 {
+    // H = (sqrt(a)+sqrt(b)-1)_+ / sqrt(a). Do not round-trip an
+    // exact step through exp(log(H)), or subtract a tiny survival from 1.
+    let root = a.sqrt()
+    if reflected {
+      return (cv / (1.0 + b.sqrt()) / root).min(1.0)
+    }
+    return (root_support(a, b, cu, cv, -t).max(0.0) / root).min(1.0)
+  }
+  // At order >= 64, even an odd numerator of 3 raised to that power
+  // exceeds the 53-bit significand. Exact interior roots then cannot
+  // both be dyadic and sum to more than one.
+  if self.family is Clayton && t > -0.5 && t <= -1.0 / 32.0 && b < 1.0 {
+    // For p = -theta = 2^(-k) and exact roots, H is the (2^k-1)th
+    // power of the support ratio. Preserve exact empirical steps without
+    // introducing an epsilon that would also accept the next float.
+    let mut p = -t
+    while p < 1.0 {
+      p = p * 2.0
+    }
+    if p == 1.0 {
+      let (x, dx) = support_power(a, cu, -t)
+      let (y, dy) = support_power(b, cv, -t)
+      if dx == 0.0 && dy == 0.0 {
+        let ratio = ((x.min(y) - (1.0 - x.max(y))) / x).max(0.0).min(1.0)
+        let mut h = 1.0
+        while p > -t {
+          h = h * h * ratio
+          p = p * 0.5
+        }
+        return if reflected { 1.0 - h } else { h }
+      }
+    }
+  }
   let log_h = match self.family {
     // H=(C/u)^(theta+1). Evaluate the ratio before taking its complement.
     Clayton => (t + 1.0) * clayton_log_ratio(t, a, b, cu~, cv~, lu~, lv~)

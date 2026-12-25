@@ -172,10 +172,9 @@ pub fn fit(
       "no finite likelihood in fit interval; check negative Clayton support",
     )
   }
-  let parameters = match family {
-    Independence => 0.0
-    _ => 1.0
-  }
+  // Only parameters estimated from this sample incur a penalty. An
+  // optimized endpoint is still fitted; a pre-specified point is not.
+  let parameters = if options.lower == options.upper { 0.0 } else { 1.0 }
   {
     model: Copula::new(family, best_theta, rotation~),
     log_likelihood: best_score,

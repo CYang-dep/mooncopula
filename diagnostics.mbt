@@ -162,5 +162,46 @@ fn centered_moments(
   if sd.is_inf() {
     raise NumericalFailure("standard deviation overflow")
   }
-  (origin + scale * center, sd)
+  let mean = if a < 0.0 && b > 0.0 {
+    mixed_mean(sorted, scale * center)
+  } else {
+    origin + scale * center
+  }
+  (mean, sd)
+}
+
+///|
+/// Scaling each term before adding can destroy the residual of opposite
+/// large observations. Add in original units, taking the opposite sign
+/// first. If the total itself exceeds binary64, use the scaled mean.
+fn mixed_mean(sorted : Array[Double], fallback : Double) -> Double {
+  let mut i = 0
+  let mut j = sorted.length() - 1
+  let mut sum = 0.0
+  let mut low = 0.0
+  while i <= j {
+    let term = if sum > 0.0 {
+      i += 1
+      sorted[i - 1]
+    } else {
+      j -= 1
+      sorted[j + 1]
+    }
+    let next = sum + term
+    if next.is_inf() {
+      return fallback
+    }
+    low = low +
+      (if sum.abs() >= term.abs() {
+        sum - next + term
+      } else {
+        term - next + sum
+      })
+    sum = next
+  }
+  if (sum + low).is_inf() {
+    fallback
+  } else {
+    (sum + low) / sorted.length().to_double()
+  }
 }

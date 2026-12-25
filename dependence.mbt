@@ -121,12 +121,17 @@ pub fn empirical_tails(
   }
   let lower_joint = lower.to_double() / data.length().to_double()
   let upper_joint = upper.to_double() / data.length().to_double()
+  let lower_coefficient = lower_joint / threshold
+  let upper_coefficient = upper_joint / threshold
+  if lower_coefficient.is_inf() || upper_coefficient.is_inf() {
+    raise NumericalFailure("empirical tail coefficient overflow")
+  }
   {
     threshold,
     lower_joint,
     upper_joint,
-    lower_coefficient: lower_joint / threshold,
-    upper_coefficient: upper_joint / threshold,
+    lower_coefficient,
+    upper_coefficient,
     observations: data.length(),
   }
 }
