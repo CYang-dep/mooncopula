@@ -126,58 +126,6 @@ pub fn restore_margins(
 }
 
 ///|
-/// Exact numerator and denominator of a binary64 in (0,1). Even subnormal
-/// values need at most 1074 fractional bits.
-fn unit_fraction(x : Double) -> (@bigint.BigInt, @bigint.BigInt) {
-  let bits = x.reinterpret_as_uint64()
-  let exponent = (bits >> 52).to_int()
-  let mantissa = bits & 0xfffffffffffffUL
-  let one = @bigint.BigInt::from_int(1)
-  if exponent == 0 {
-    (@bigint.BigInt::from_uint64(mantissa), one << 1074)
-  } else {
-    (
-      @bigint.BigInt::from_uint64(mantissa | 0x10000000000000UL),
-      one << (1075 - exponent),
-    )
-  }
-}
-
-///|
-/// Compare on the exact k/n grid, including the original coordinates
-/// before reflection. A tie must stay on the lower empirical step.
-fn clayton_step_below(c : Copula, p : Pair, k : Int32, n : Int32) -> Bool {
-  let flip_x = c.rotation is R90 || c.rotation is R180
-  let flip_y = c.rotation is R180 || c.rotation is R270
-  let j = if flip_y { n - k } else { k }
-  let (u, du) = unit_fraction(p.x)
-  let (q, dq) = unit_fraction(p.y)
-  let x = if flip_x { du - u } else { u }
-  let y = if flip_y { dq - q } else { q }
-  let j_int = @bigint.BigInt::from_int(j)
-  let gap = @bigint.BigInt::from_int(n - j)
-  let (left, right) = if c.theta == 1.0 {
-    // H = (v / (v + u*(1-v)))^2, v = j/n.
-    let a = j_int * du
-    let b = a + x * gap
-    (a * a * dq, y * b * b)
-  } else {
-    // theta = -1/2: H >= q iff sqrt(v) >= 1 - sqrt(z),
-    // z = u*(1-q)^2. Squaring twice gives 4*z >= (1-v+z)^2.
-    let z = x * (dq - y) * (dq - y)
-    let dz = du * dq * dq
-    let count = @bigint.BigInt::from_int(n)
-    let b = gap * dz + z * count
-    ((z << 2) * dz * count * count, b * b)
-  }
-  if flip_y {
-    left > right
-  } else {
-    left < right
-  }
-}
-
-///|
 /// Full raw-units scenario workflow using input observations as empirical margins.
 pub fn Copula::scenarios(
   self : Copula,
@@ -197,16 +145,7 @@ pub fn Copula::scenarios(
     while lo < hi {
       let k = (lo + hi) / 2
       let h = self.conditional(p.x, k.to_double() / n.to_double())
-      // This guard only selects exact arithmetic, never fuzzy equality.
-      // On the interior grid n <= 4096, even the square-root law near
-      // its support edge can amplify grid rounding by O(n).
-      let below = if self.family is Clayton &&
-        (self.theta == 1.0 || self.theta == -0.5) &&
-        (h - p.y).abs() <= 1.0e-9 {
-        clayton_step_below(self, p, k, n)
-      } else {
-        h < p.y
-      }
+      let below = scenario_below(self, p, k, n, h)
       if below {
         lo = k + 1
       } else {

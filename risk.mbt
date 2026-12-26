@@ -117,16 +117,8 @@ pub fn Copula::rectangle(
       _ => {
         // Intersect [lo_u,hi_u] with [1-hi_v,1-lo_v] without
         // rounding a narrow interval away when subtracting it from one.
-        let overlap_low = if lo_u < lo_v {
-          1.0 - lo_v - lo_u
-        } else {
-          1.0 - lo_u - lo_v
-        }
-        let overlap_high = if hi_u < hi_v {
-          hi_u - (1.0 - hi_v)
-        } else {
-          hi_v - (1.0 - hi_u)
-        }
+        let overlap_low = -diagonal_gap(lo_u, lo_v)
+        let overlap_high = diagonal_gap(hi_u, hi_v)
         (hi_u - lo_u)
         .min(hi_v - lo_v)
         .min(overlap_low)

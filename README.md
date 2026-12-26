@@ -1,6 +1,6 @@
 # MoonCopula（月依存）
 
-纯 MoonBit 的二维 Archimedean Copula 建模库：把配对观测转换为秩分布，拟合并比较依赖模型，计算联合事件概率，再将条件场景还原为原始量纲。版本 `0.1.8`，模块 `CYang-dep/mooncopula`，MIT 许可证。
+纯 MoonBit 的二维 Archimedean Copula 建模库：把配对观测转换为秩分布，拟合并比较依赖模型，计算联合事件概率，再将条件场景还原为原始量纲。版本 `0.1.9`，模块 `CYang-dep/mooncopula`，MIT 许可证。
 
 > 从 0.1.4 升级：修正了经验分位数与条件模拟的档位选择、奇异分布反解、极小尾部概率及样本标准差。自由参数拟合现在会明确拒绝常数边缘，重采样遇到退化样本时会报告对应计划下标。
 
@@ -36,14 +36,14 @@
 ```sh
 moon new copula-consumer --user guest --name copula-consumer
 cd copula-consumer
-moon add CYang-dep/mooncopula@0.1.8
+moon add CYang-dep/mooncopula@0.1.9
 ```
 
 若要在新消费者中验证**本地源码**，不要执行上面的 `moon add`。在仅含当前源码目录 `library` 的工作目录下执行以下命令（可将源码复制到该目录，无需改动原仓库）。本地 `moon.work` 使导入指向工作区源码：
 
 ```sh
 moon new copula-consumer --user guest --name copula-consumer
-printf '\nimport { "CYang-dep/mooncopula@0.1.8" }\n' >> copula-consumer/moon.mod
+printf '\nimport { "CYang-dep/mooncopula@0.1.9" }\n' >> copula-consumer/moon.mod
 moon work init library copula-consumer
 cd copula-consumer
 ```
@@ -79,7 +79,7 @@ fn main raise {
 ```sh
 git clone https://github.com/CYang-dep/mooncopula.git
 cd mooncopula
-git checkout v0.1.8
+git checkout v0.1.9
 moon run examples/environment
 moon run examples/reliability
 moon run examples/risk
@@ -135,7 +135,7 @@ moon test --deny-warn --target js
 moon test --deny-warn --target native
 ```
 
-当前源码的 305 个测试用例包含独立数值预期、边界、并列、旋转、预算、拒绝无效输入、所有核心流程及函数不变量。statsmodels / SciPy / 80 位及 500 位 Decimal 的独立向量可重新生成：
+当前源码的 312 个测试用例包含独立数值预期、边界、并列、旋转、预算、拒绝无效输入、所有核心流程及函数不变量。statsmodels / SciPy / 80 位及 500 位 Decimal 的独立向量可重新生成：
 
 ```sh
 python -m pip install -r scripts/oracle-requirements.txt
@@ -146,10 +146,10 @@ python scripts/generate_fit_oracle.py --check
 python scripts/audit_source.py
 ```
 
-Python 仅用于开发验证，要求 3.12。数据、版本与容差来源见 [独立预期](docs/validation/independent-oracle.md)。测试通过不代表数学全域精度、统计假设或无 Bug 的证明。CI 定义见 [v0.1.8 工作流](https://github.com/CYang-dep/mooncopula/blob/v0.1.8/.github/workflows/ci.yml)。
+Python 仅用于开发验证，要求 3.12。数据、版本与容差来源见 [独立预期](docs/validation/independent-oracle.md)。测试通过不代表数学全域精度、统计假设或无 Bug 的证明。CI 定义见 [v0.1.9 工作流](https://github.com/CYang-dep/mooncopula/blob/v0.1.9/.github/workflows/ci.yml)。
 
 ## 结构、许可和 AI 使用
 
-根目录 13 个生产 `.mbt` 文件按概率引擎、变换、秩统计、经验分布、风险、拟合、选择、边缘、诊断、重采样、校准拆分；测试与生成测试向量独立，三个 `examples/` 目录为真实消费者入口。设计见 [架构](docs/architecture.md)，发布变更见 [CHANGELOG](CHANGELOG.md)。
+根目录 14 个生产 `.mbt` 文件按概率引擎、变换、秩统计、经验分布、风险、拟合、选择、边缘、场景选档、诊断、重采样、校准拆分；测试与生成测试向量独立，三个 `examples/` 目录为真实消费者入口。设计见 [架构](docs/architecture.md)，发布变更见 [CHANGELOG](CHANGELOG.md)。
 
 本项目为原创方程与算法实现，采用 [MIT](LICENSE)。没有复制 statsmodels、SciPy 或相邻生态包的实现。依赖、参考来源和许可证边界见 [THIRD_PARTY.md](THIRD_PARTY.md)。AI 参与选题研究、实现、测试与文档，参见 [AI 使用说明](AI_USAGE.md)。输入与状态的边界见 [SECURITY.md](SECURITY.md)。

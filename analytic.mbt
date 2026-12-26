@@ -102,6 +102,29 @@ fn scaled_support(x : Double, gap : Double, p : Double) -> Double {
 }
 
 ///|
+/// Signed distance u + v - 1. Each reflected coordinate is passed with its
+/// original complement. Use the smaller member of each pair, never 1-small
+/// at a half-grid tie. When both lie on the same side, add like-signed gaps.
+fn diagonal_gap(
+  u : Double,
+  v : Double,
+  cu~ : Double = 1.0 - u,
+  cv~ : Double = 1.0 - v,
+) -> Double {
+  if u >= 0.5 {
+    if v >= 0.5 {
+      0.5 - cu + (0.5 - cv)
+    } else {
+      v - cu
+    }
+  } else if v >= 0.5 {
+    u - cv
+  } else {
+    u - 0.5 + (v - 0.5)
+  }
+}
+
+///|
 fn root_support(
   u : Double,
   v : Double,
@@ -114,7 +137,7 @@ fn root_support(
   }
   let (x, dx) = support_power(u, cu, p)
   let (y, dy) = support_power(v, cv, p)
-  let main = x.min(y) - (1.0 - x.max(y))
+  let main = diagonal_gap(x, y)
   main + (dx + dy)
 }
 
@@ -208,7 +231,7 @@ fn clayton_sum(
     let (support, scale) = if t < -0.5 {
       // Preserve the original distance in a reflected coordinate.
       let epsilon = 1.0 + t
-      let gap = if u < v { u - cv } else { v - cu }
+      let gap = diagonal_gap(u, v, cu~, cv~)
       let growth = u * @math.expm1(-epsilon * lu) +
         v * @math.expm1(-epsilon * lv)
       (gap + growth, (-gap).max(0.0))
@@ -273,7 +296,7 @@ fn base_cdf(
     Independence => u * v
     Clayton => {
       if t == -1.0 {
-        return (if u < v { u - cv } else { v - cu }).max(0.0)
+        return diagonal_gap(u, v, cu~, cv~).max(0.0)
       }
       if t < -0.5 {
         return @math.exp(-clayton_sum(t, u, v, lu, lv, cu, cv) / t)
@@ -431,7 +454,7 @@ fn base_upper(
         return a * b
       }
       if t == -1.0 {
-        return (if a < b { a - v } else { b - u }).max(0.0)
+        return (-diagonal_gap(u, v, cu~, cv~)).max(0.0)
       }
       // On a thin upper strip the limiting conditional survival is
       // 1-other^(1+t). Keep well away from the opposite support corner:
@@ -445,8 +468,9 @@ fn base_upper(
       if t < -0.9 {
         let gap = a.min(b)
         let other = if a < b { v } else { u }
-        if gap >= other {
-          return gap - other + base_cdf(c, u, v, cu=a, cv=b)
+        let diagonal = diagonal_gap(u, v, cu~, cv~)
+        if diagonal <= 0.0 {
+          return -diagonal + base_cdf(c, u, v, cu=a, cv=b)
         }
         // p=-theta, eps=1-p, z=other, w=1-gap, D=(1-w^p)/z^p.
         // Upper = gap-z*D + z*(1-D)*expm1(eps/p*log(1-D)).
@@ -468,7 +492,7 @@ fn base_upper(
       }
       let cdf = base_cdf(c, u, v, cu=a, cv=b)
       if cdf == 0.0 {
-        return (if a < b { a - v } else { b - u }).max(0.0)
+        return (-diagonal_gap(u, v, cu~, cv~)).max(0.0)
       }
       let product = @math.expm1(t * lu) * @math.expm1(t * lv)
       if t > 0.0 && product > 0.5 {
@@ -661,7 +685,16 @@ pub fn Copula::density(
 /// Conditional mass location for countermonotonic Clayton after rotation.
 fn clayton_atom(rotation : Rotation, u : Double) -> Double {
   match rotation {
-    R0 | R180 => 1.0 - u
+    R0 | R180 => {
+      // The first representable v satisfying u+v >= 1, even when the
+      // nearest representable atom rounded toward the lower plateau.
+      let v = 1.0 - u
+      if diagonal_gap(u, v) < 0.0 {
+        (v.reinterpret_as_uint64() + 1UL).reinterpret_as_double()
+      } else {
+        v
+      }
+    }
     R90 | R270 => u
   }
 }
@@ -738,7 +771,7 @@ pub fn Copula::conditional(
       let (x, dx) = support_power(a, cu, -t)
       let (y, dy) = support_power(b, cv, -t)
       if dx == 0.0 && dy == 0.0 {
-        let ratio = ((x.min(y) - (1.0 - x.max(y))) / x).max(0.0).min(1.0)
+        let ratio = (diagonal_gap(x, y) / x).max(0.0).min(1.0)
         let mut h = 1.0
         while p > -t {
           h = h * h * ratio

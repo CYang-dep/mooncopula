@@ -568,3 +568,72 @@ test "Gumbel thin tails use quadrature before corner differences lose accuracy" 
   let p = c.rectangle(1.0 - 101.0 * h, 1.0 - 100.0 * h, 0.5, 0.50000001)
   assert_true((p / 1.8472995432226754e-216 - 1.0).abs() < 1.0e-8)
 }
+
+///|
+test "singular half-grid preserves the lost low bit through risk and calibration" {
+  let x = 0.49999999999999994
+  let gap = 0.5 - x
+  let data : Array[Pair] = [
+    { x, y: 0.25, },
+    { x: 0.5, y: 0.5, },
+    { x: 0.75, y: 0.8, },
+  ]
+  for rotation in [R0, R180] {
+    let m = Copula::new(Clayton, -1.0, rotation~)
+    assert_eq(m.conditional(x, 0.5), 0.0)
+    let z = m.inverse_conditional(x, 0.4)
+    assert_eq(z.value, 0.5000000000000001)
+    assert_eq(m.conditional(x, z.value), 1.0)
+    for (a, b, want) in [(0.5, x, gap), (x, 0.5, gap), (x, x, 2.0 * gap)] {
+      let upper = m.risk(a, b).upper_both
+      assert_eq(upper, want)
+      assert_eq(m.rectangle(a, 1.0, b, 1.0), want)
+      assert_eq(
+        m.calibration_curve(data, [{ x: a, y: b, }], UpperBoth)[0].forecast,
+        want,
+      )
+      assert_true(return_period(upper, 1.0) is Some(_))
+    }
+  }
+}
+
+///|
+/// 130-digit reference, using the exact binary input rather than decimal 0.5.
+test "negative Clayton rejects observations beyond support near minus one" {
+  let x = 0.49999999999999994
+  for
+    (t, y) in [
+      (-0.9999999999999999, x),
+      (-0.9999999999999998, 0.4999999999999999),
+    ] {
+    let m = Copula::new(Clayton, t)
+    assert_eq(m.cdf(x, y), 0.0)
+    assert_eq(m.conditional(x, y), 0.0)
+    assert_eq(m.density(x, y), 0.0)
+    assert_eq(m.log_density(x, y), -1.0 / 0.0)
+    assert_eq(m.risk(x, y).upper_both, 0.5 - x + (0.5 - y))
+    let data : Array[Pair] = [
+      { x, y, },
+      { x: 0.75, y: 0.5, },
+      { x: 0.5, y: 0.75, },
+    ]
+    assert_eq(m.log_likelihood(data), -1.0 / 0.0)
+    let options : FitOptions = {
+      lower: t,
+      upper: t,
+      iterations: 80,
+      tolerance: 1.0e-6,
+    }
+    let rejected = try {
+      ignore(fit(Clayton, data, options~))
+      false
+    } catch {
+      NumericalFailure(_) => true
+      _ => false
+    }
+    assert_true(rejected)
+  }
+  let m = Copula::new(Clayton, -0.9999999999999999)
+  assert_true((m.cdf(0.5, x) / 2.1443644699908286e-17 - 1.0).abs() < 1.0e-12)
+  assert_eq(m.risk(0.5, x).upper_both, m.risk(x, 0.5).upper_both)
+}
