@@ -172,7 +172,16 @@ pub fn Copula::rectangle(
       }
     }
   }
-  if mass > 1.0e-8 * scale {
+  // In a thin Gumbel cell the corners involve powers of logarithms.
+  // Relative errors there are larger than one rounding of a probability;
+  // leave more headroom before dividing by the small corner difference.
+  let cancellation = if self.family is Gumbel &&
+    (hi_u - lo_u).max(hi_v - lo_v) <= 1.0e-4 {
+    1.0e-5
+  } else {
+    1.0e-8
+  }
+  if mass > cancellation * scale {
     return checked_probability(mass)
   }
   // Resolve thin-cell cancellation using positive density, with explicit work
@@ -201,11 +210,14 @@ fn cell_density(
   dx : Double,
   dy : Double,
 ) -> Double raise CopulaError {
-  if !(c.family is Clayton) || c.theta >= -0.5 {
-    return c.density(a + dx, b + dy)
-  }
   let x = a + dx
   let y = b + dy
+  if x == 0.0 || y == 0.0 || x == 1.0 || y == 1.0 {
+    raise NumericalFailure("rectangle has no representable interior node")
+  }
+  if !(c.family is Clayton) || c.theta >= -0.5 {
+    return c.density(x, y)
+  }
   let (u, v, linear) = match c.rotation {
     R0 => (x, y, (if a < b { a - (1.0 - b) } else { b - (1.0 - a) }) + dx + dy)
     R90 => (1.0 - x, y, b - a - dx + dy)
@@ -253,6 +265,31 @@ fn integrate_cell(
   budget : Array[Int32],
   tolerance~ : Double = 0.0,
 ) -> Double raise CopulaError {
+  // Work in distances from the upper edge before placing quadrature
+  // nodes. For endpoints >= 1/2 these subtractions are exact. Otherwise
+  // both quadrature orders can round to the same two endpoints (or 1).
+  if a >= 0.5 || d >= 0.5 {
+    let flip_x = (c.rotation is R90 || c.rotation is R180) != (a >= 0.5)
+    let flip_y = (c.rotation is R270 || c.rotation is R180) != (d >= 0.5)
+    let rotation : Rotation = match (flip_x, flip_y) {
+      (false, false) => R0
+      (true, false) => R90
+      (true, true) => R180
+      (false, true) => R270
+    }
+    let (lo, hi) = if a >= 0.5 { (1.0 - b, 1.0 - a) } else { (a, b) }
+    let (bottom, top) = if d >= 0.5 { (1.0 - e, 1.0 - d) } else { (d, e) }
+    return integrate_cell(
+      { ..c, rotation, },
+      lo,
+      hi,
+      bottom,
+      top,
+      depth,
+      budget,
+      tolerance~,
+    )
+  }
   if budget[0] < 80 {
     raise NumericalFailure("rectangle quadrature budget exhausted")
   }

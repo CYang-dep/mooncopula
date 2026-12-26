@@ -467,3 +467,104 @@ test "S27: reflected support subtraction near but above the subnormal regime" {
     1.0e-12,
   )
 }
+
+///|
+/// For theta=1 the exact conditional at k/n is (k/(k+u*(n-k)))^2.
+/// Check both neighbours of the jump; a fuzzy comparison cannot pass.
+test "Clayton scenarios compare against the rational empirical step" {
+  for
+    (n, j, x, q, left, right) in [
+      (43, 11, 0.34375, 0.25, 0.24999999999999997, 0.25000000000000006),
+      (15, 1, 0.5, 0.015625, 0.015624999999999998, 0.015625000000000003),
+      (101, 37, 0.578125, 0.25, 0.24999999999999997, 0.25000000000000006),
+    ] {
+    let raw : Array[Pair] = Array::makei(n, fn(i) {
+      let z = (i + 1).to_double()
+      { x: z, y: z, }
+    })
+    for rotation in [R0, R90, R180, R270] {
+      let c = Copula::new(Clayton, 1.0, rotation~)
+      let u = if rotation is R90 || rotation is R180 { 1.0 - x } else { x }
+      let (k, lo, mid, hi) = if rotation is R180 || rotation is R270 {
+        let p = 1.0 - q
+        (n - j, p - 1.1102230246251565e-16, p, p + 1.1102230246251565e-16)
+      } else {
+        (j, left, q, right)
+      }
+      let out = c.scenarios(raw, [lo, mid, hi].map(fn(y) { { x: u, y, } }))
+      assert_eq(out[0].y, k.to_double())
+      assert_eq(out[1].y, k.to_double())
+      assert_eq(out[2].y, (k + 1).to_double())
+    }
+  }
+}
+
+///|
+/// Four CDF corners evaluated at 410 decimal digits, starting from the
+/// exact binary64 endpoints (not the rounded decimal strings).
+test "Gumbel rectangle preserves offsets between adjacent upper floats" {
+  for
+    (theta, expected) in [
+      (3.0, 2.582207962345106e-57),
+      (5.0, 3.0674659018261317e-88),
+      (10.0, 1.102016672426044e-165),
+      (15.0, 3.760380737423888e-243),
+      (19.0, 3.977485062778487e-305),
+    ] {
+    let c = Copula::new(Gumbel, theta)
+    let a = 0.9999999999999998
+    let b = 0.9999999999999999
+    for
+      mass in [
+        c.rectangle(a, b, 0.5, 0.5000000001),
+        c.rectangle(0.5, 0.5000000001, a, b),
+      ] {
+      assert_true((mass / expected - 1.0).abs() < 1.0e-8)
+    }
+  }
+}
+
+///|
+test "quadrature accepts a closed rectangle ending at one" {
+  let a = 0.9999999999999999
+  let c = Copula::new(Clayton, 1.0)
+  let p = c.rectangle(a, 1.0, 0.5, 0.500000001)
+  assert_true((p / 1.110222994336128e-25 - 1.0).abs() < 1.0e-10)
+  for (family, t) in [(Clayton, -0.5), (Frank, 2.0), (Gumbel, 2.0)] {
+    let base = Copula::new(family, t)
+    let mirror = Copula::new(family, t, rotation=R90)
+    let mass = mirror.rectangle(0.0, 1.0 - a, 0.5, 0.500000001)
+    assert_true(mass > 0.0)
+    assert_true(
+      (base.rectangle(a, 1.0, 0.5, 0.500000001) / mass - 1.0).abs() < 1.0e-8,
+    )
+  }
+}
+
+///|
+/// At u=1/16 and k/n=2/3, the conditional is 4*sqrt(2/3)-3.
+test "Clayton square-root steps distinguish adjacent probabilities" {
+  let raw : Array[Pair] = Array::makei(3, fn(i) {
+    let z = (i + 1).to_double()
+    { x: z, y: z, }
+  })
+  for (rotation, x) in [(R0, 0.0625), (R90, 0.9375)] {
+    let c = Copula::new(Clayton, -0.5, rotation~)
+    let result = c.scenarios(raw, [
+      { x, y: 0.2659863237109041, },
+      { x, y: 0.26598632371090414, },
+    ])
+    assert_eq(result[0].y, 2.0)
+    assert_eq(result[1].y, 3.0)
+  }
+}
+
+///|
+/// The four small quadrant probabilities still lose significant digits
+/// when divided differences just clear the old cancellation threshold.
+test "Gumbel thin tails use quadrature before corner differences lose accuracy" {
+  let h = 1.1102230246251565e-16
+  let c = Copula::new(Gumbel, 15.0)
+  let p = c.rectangle(1.0 - 101.0 * h, 1.0 - 100.0 * h, 0.5, 0.50000001)
+  assert_true((p / 1.8472995432226754e-216 - 1.0).abs() < 1.0e-8)
+}
