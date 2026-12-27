@@ -1,6 +1,6 @@
 # MoonCopula（月依存）
 
-纯 MoonBit 的二维 Archimedean Copula 建模库：把配对观测转换为秩分布，拟合并比较依赖模型，计算联合事件概率，再将条件场景还原为原始量纲。版本 `0.1.9`，模块 `CYang-dep/mooncopula`，MIT 许可证。
+纯 MoonBit 的二维 Archimedean Copula 建模库：把配对观测转换为秩分布，拟合并比较依赖模型，计算联合事件概率，再将条件场景还原为原始量纲。版本 `0.1.10`，模块 `CYang-dep/mooncopula`，MIT 许可证。
 
 > 从 0.1.4 升级：修正了经验分位数与条件模拟的档位选择、奇异分布反解、极小尾部概率及样本标准差。自由参数拟合现在会明确拒绝常数边缘，重采样遇到退化样本时会报告对应计划下标。
 
@@ -27,23 +27,26 @@
 
 ## 环境和安装
 
-首要验证工具链：`moonc v1.0.0-rc3+59b6157b9`、`moon/moonrun 0.1.20261218 (6ec65ea)`，满足本项目当前 REVIEW 的 `moonc >= 1.0.0-rc1` 门槛。另保留 `moonc v0.10.22+124d61d05`、`moon/moonrun 0.1.20261119 (738607b)` 兼容性验证；CI 的两套工具链均分别断言三项实际版本，并覆盖四个后端。使用新版 `#derive` 属性语法，不承诺兼容 0.10.18。
+**验收要求：`moonc >= 1.0.0-rc3`。** 请运行 `moon version --all`，以 `moonc` 行为准。
 
-使用官方 MoonBit 工具链；JS 运行需要 Node.js。支持 `wasm-gc`、`wasm`、`js` 以及 Linux `native`，CI 针对四个后端分别执行检查、构建、测试和全部示例。`native` 在 Linux 下验证；不承诺 Windows native 环境兼容。
+- **主验证工具链（RC3）**：`moonc v1.0.0-rc3+59b6157b9`、`moon/moonrun 0.1.20261218 (6ec65ea)`。建议用这套版本复现下方示例。
+- **仅作额外兼容性检查**：`moonc v0.10.22+124d61d05`、`moon/moonrun 0.1.20261119 (738607b)`。旧工具链的结果不能代替 RC3 验收。项目使用 `#derive` 属性语法，不承诺兼容 0.10.18。
+
+CI 分别核对两套工具链的 `moon`、`moonc` 和 `moonrun` 版本，并在 `wasm-gc`、`wasm`、`js` 和 Linux `native` 上执行检查、构建、测试和全部示例。运行 `js` 需要 Node.js；不承诺兼容 Windows `native`。
 
 在一个新目录中创建消费者并安装指定版本：
 
 ```sh
 moon new copula-consumer --user guest --name copula-consumer
 cd copula-consumer
-moon add CYang-dep/mooncopula@0.1.9
+moon add CYang-dep/mooncopula@0.1.10
 ```
 
 若要在新消费者中验证**本地源码**，不要执行上面的 `moon add`。在仅含当前源码目录 `library` 的工作目录下执行以下命令（可将源码复制到该目录，无需改动原仓库）。本地 `moon.work` 使导入指向工作区源码：
 
 ```sh
 moon new copula-consumer --user guest --name copula-consumer
-printf '\nimport { "CYang-dep/mooncopula@0.1.9" }\n' >> copula-consumer/moon.mod
+printf '\nimport { "CYang-dep/mooncopula@0.1.10" }\n' >> copula-consumer/moon.mod
 moon work init library copula-consumer
 cd copula-consumer
 ```
@@ -79,7 +82,7 @@ fn main raise {
 ```sh
 git clone https://github.com/CYang-dep/mooncopula.git
 cd mooncopula
-git checkout v0.1.9
+git checkout v0.1.10
 moon run examples/environment
 moon run examples/reliability
 moon run examples/risk
@@ -89,7 +92,9 @@ moon run examples/risk
 |---|---|---|
 | 环境分析：12 组模拟降雨/流量 | 平均秩、Gumbel 拟合、联合超越、经验对照、网格诊断 | theta 约 9.80595，阈值 0.8 的联合超越约 0.187031，经验频率 1/12 |
 | 可靠性开发：6 组模拟寿命、4 对固定均匀数 | Clayton 逆变换、经验寿命边缘恢复、残差检查 | 场景 `(100,130)`、`(240,410)`、`(400,360)`、`(500,410)`，并打印每次连续反解的残差 |
-| 风险工具：8 组配对观测 | 11 候选 AIC 比较、校准、Rosenblatt 诊断、4 个固定重采样计划 | 当前搜索返回 Clayton-90 AIC 约 -22.99594，联合预测约 0.154940，输出 4 个重复结果（负参数非正则边界可能吸引搜索，不能把 AIC 权重当作统计可信度） |
+| 风险工具：8 组配对观测 | 11 候选 AIC 比较、校准、Rosenblatt 诊断、4 个固定重采样计划 | 默认设置下 Clayton-90 的 AIC 约为 -22.99594，联合超越概率约为 0.154940，重采样 4 次 |
+
+**负 Clayton 的结果判读**：当 `theta < -0.5` 时，即使 `converged=true` 且 `at_boundary=false`，拟合仍可能靠近由样本决定的支持边界。保持样本、候选模型和参数区间不变，将各候选的 `FitOptions.tolerance` 从 `1e-6` 收紧到 `1e-9`，重跑 `compare_models`。若 AIC 或排名明显变化，请同时报告两次的容差和联合超越概率，不要只凭 AIC 权重选模型。
 
 浮点末位和近似并列模型的顺序可因平台不同变化。风险示例的四个计划仅验证执行机制，不能据此声称百分位区间具有实际覆盖率；实际应用应由调用方提供符合数据抽样设计的充分重复次数。
 
@@ -112,7 +117,7 @@ let scenarios = fitted.model.scenarios(raw, supplied_uniforms)
 - Clayton 参数 `[-1,30]`，Gumbel `[1,20]`，Frank `[-30,30]`。Clayton/Frank 的 `theta=0` 是连续独立极限；也可使用 `independence()`。负 Clayton 按正部支持集计算：支持集外 CDF/密度为零、对数密度为负无穷，而非拒绝整个合法参数区间。
 - 默认拟合 Clayton `[-1,30]`、Frank `[-30,30]`，允许负区间、零端点及跨零区间。`standard_candidates()` 的 Frank 正/负候选分别限定 `[0,30]`、`[-30,0]`，包含独立极限；AIC 权重不是模型正确概率。
 - Clayton `theta=-1` 是反单调奇异分布：CDF、风险、矩形和尾系数有定义，但没有普通二维密度；`density`/`log_density` 显式报错，拟合跳过这个奇异端点。条件 CDF 是右连续阶跃，包含跳跃点本身；对 `0<q<1`，`inverse_conditional` 返回跳跃点与真实残差 `1-q`，不是连续方程的根。`scenarios` 可按阶跃选档；`simulate` 要求连续反解，因此在此端点抛出 `NumericalFailure`。
-- 拟合先扫描 25 个点，再在最优邻域黄金分割；保留端点最优、报告预算耗尽，不保证全局最优。负 Clayton 的支持集依赖参数，尤其 `theta<-0.5` 可能具有非正则/无界的似然边界；`converged` 仅表示搜索区间已达到宽度容差，不证明存在正则全局 MLE、无偏估计或置信区间覆盖率。全区间没有有限似然时明确报错。`at_boundary` 提示结果受参数域约束。二维连续边缘被经验排名替代后的似然属于伪似然。
+- 拟合先扫描 25 个点，再在最优邻域黄金分割；保留端点最优、报告预算耗尽，不保证全局最优。负 Clayton 的支持集依赖参数，尤其 `theta<-0.5` 可能具有非正则/无界的似然边界；`converged` 仅表示搜索区间已达到宽度容差，不证明存在正则全局 MLE、无偏估计或置信区间覆盖率。全区间没有有限似然时明确报错。`at_boundary` 只检查估计值与设定的参数区间端点之差是否在容差内。二维连续边缘被经验排名替代后的似然属于伪似然。
 - `risk` 直接求四个象限并在旋转时置换，不把小概率当作 `1-u-v+C` 的舍入残差。矩形优先选消减尺度最小的象限，必要时使用有预算的正密度积分；无法收敛/分辨时显式报错，不将未解概率伪装成零。binary64 下溢与输入分辨率仍是数值限制。
 - `return_period(p,period_length)` 返回 `period_length/p`；零概率返回 `None`，解释为平均事件周期需等长、独立且平稳的观测期假设。
 - 诊断均为描述量；同样本拟合、排名与序列依赖会影响显著性或区间覆盖。Wilson 区间描述观测 Bernoulli 频率，未包含参数估计不确定性。Bootstrap 百分位并不自动保证覆盖率。
@@ -146,7 +151,7 @@ python scripts/generate_fit_oracle.py --check
 python scripts/audit_source.py
 ```
 
-Python 仅用于开发验证，要求 3.12。数据、版本与容差来源见 [独立预期](docs/validation/independent-oracle.md)。测试通过不代表数学全域精度、统计假设或无 Bug 的证明。CI 定义见 [v0.1.9 工作流](https://github.com/CYang-dep/mooncopula/blob/v0.1.9/.github/workflows/ci.yml)。
+Python 仅用于开发验证，要求 3.12。数据、版本与容差来源见 [独立预期](docs/validation/independent-oracle.md)。测试通过不代表数学全域精度、统计假设或无 Bug 的证明。CI 定义见 [v0.1.10 工作流](https://github.com/CYang-dep/mooncopula/blob/v0.1.10/.github/workflows/ci.yml)。
 
 ## 结构、许可和 AI 使用
 
